@@ -1,13 +1,16 @@
 /**
- * Host half of the livegrep bundle: one POST route that runs ripgrep over the
- * compressed Session logs the caller names.
+ * Host half of the livegrep bundle: one POST route that greps the compressed
+ * Session logs the caller names.
  *
  * The Client decides which Sessions are in scope (archive set, blank rows, and
- * subagent children live in its session list); this half only maps ids to log
- * paths through `sessionPersistence` and greps those files. Matching is literal:
- * the query is regex-escaped and anchored right after the `"type":"user/message"`
- * event header, so tool results, reasoning, and stream chunks can never match,
- * and one matching event line counts once.
+ * subagent children live in its session list); this half maps ids to log paths
+ * through `sessionPersistence` and runs ripgrep over those files. Matching is
+ * literal and anchored right after the `"type":"user/message"` event header, so
+ * tool results, reasoning, and stream chunks can never match.
+ *
+ * ripgrep streams one JSON record per matching event. This half parses that
+ * stream line by line, counts every matching message, and keeps only the fifty
+ * most recent ones — memory stays bounded by the answer, not by the corpus.
  */
 import { spawn } from 'node:child_process'
 
@@ -19,6 +22,10 @@ export const inject = ['webServer', 'connection', 'sessionPersistence']
 /** Exact path the Client posts to. */
 export const SEARCH_PATH = '/livegrep/search'
 
+/** Rows kept (and rendered) at most; the response still reports the full count. */
+export const MAX_ROWS = 50
+/** Context characters shown on each side of the first match in a message. */
+export const CONTEXT_CHARS = 30
 /** Request bodies carry a query and a bounded id list; anything larger is hostile. */
 const MAX_BODY_BYTES = 256 * 1024
 /** One request may name at most this many Sessions. */
@@ -36,7 +43,7 @@ export function buildPattern(query) {
   return `^\\{"type":"user/message".*${escaped}`
 }
 
-/** RFC 8259 JSON escaping for our own error text is unnecessary; this is a plain payload. */
+/** JSON response helper. */
 function sendJson(res, status, payload) {
   res.statusCode = status
   res.setHeader('content-type', 'application/json; charset=utf-8')
@@ -59,37 +66,76 @@ async function readBoundedBody(req) {
   return Buffer.concat(chunks, size).toString('utf8')
 }
 
-/** Parse `path:count` lines from `rg -c`. */
-export function parseCounts(stdout) {
-  const counts = new Map()
-  for (const line of stdout.split('\n')) {
-    if (line === '') continue
-    const split = line.lastIndexOf(':')
-    if (split <= 0) continue
-    const count = Number.parseInt(line.slice(split + 1), 10)
-    if (!Number.isFinite(count) || count <= 0) continue
-    counts.set(line.slice(0, split), count)
+/** Collapse every whitespace run so a snippet stays on one rendered line. */
+function collapse(value) {
+  return value.replace(/\s+/g, ' ')
+}
+
+/** Concatenate the text blocks of one user message. */
+function messageText(event) {
+  const content = event?.data?.content
+  if (!Array.isArray(content)) return ''
+  const parts = []
+  for (const block of content) {
+    if (block?.type === 'text' && typeof block.text === 'string') parts.push(block.text)
   }
-  return counts
+  return parts.join('\n')
 }
 
 /**
- * Run ripgrep over the given log files.
+ * Build one result row from a matched event line.
+ * @returns the row, or null when the decoded text does not carry the literal
+ *   (the JSON encoding can separate characters ripgrep matched).
+ */
+export function buildRow(event, sessionId, literal, caseSensitive) {
+  const text = messageText(event)
+  if (text === '') return null
+  const haystack = caseSensitive ? text : text.toLowerCase()
+  const needle = caseSensitive ? literal : literal.toLowerCase()
+  const at = haystack.indexOf(needle)
+  if (at < 0) return null
+  const end = at + literal.length
+  return {
+    id: sessionId,
+    time: typeof event.time === 'number' ? event.time : 0,
+    before: collapse(text.slice(Math.max(0, at - CONTEXT_CHARS), at)),
+    match: text.slice(at, end),
+    after: collapse(text.slice(end, end + CONTEXT_CHARS)),
+  }
+}
+
+/** Keep the fifty most recent rows, newest first. */
+function insertRow(rows, row) {
+  if (rows.length >= MAX_ROWS && row.time <= rows[rows.length - 1].time) return
+  let index = rows.length
+  while (index > 0 && rows[index - 1].time < row.time) index--
+  rows.splice(index, 0, row)
+  if (rows.length > MAX_ROWS) rows.pop()
+}
+
+/**
+ * Run ripgrep over the given log files and fold its JSON stream into rows.
  * @param paths - absolute `session*.jsonl.zstd` paths.
+ * @param idsByPath - path to Session id, for the rows' identity.
  * @param query - literal user text; at least 2 code points.
  * @param signal - aborts the read and kills the child process.
- * @returns path to matching user-message count.
+ * @returns `{ total, rows }` where total counts every matching message.
  */
-export function runSearch(paths, query, signal) {
+export function runSearch(paths, idsByPath, query, signal) {
   return new Promise((resolve, reject) => {
+    const literal = query.trim()
+    const caseSensitive = /\p{Lu}/u.test(literal)
     const child = spawn(
       'rg',
-      ['--no-config', '-z', '--no-messages', '-c', '-e', buildPattern(query), ...paths],
+      ['--no-config', '-z', '--no-messages', '--json', '-e', buildPattern(literal), ...paths],
       { stdio: ['ignore', 'pipe', 'pipe'] },
     )
-    let stdout = ''
+    const rows = []
+    let total = 0
+    let buffer = ''
     let stderr = ''
     let settled = false
+
     const finish = (operation, value) => {
       if (settled) return
       settled = true
@@ -108,16 +154,51 @@ export function runSearch(paths, query, signal) {
       }
       signal.addEventListener('abort', onAbort, { once: true })
     }
+
+    const consume = (line) => {
+      if (line === '') return
+      let record
+      try {
+        record = JSON.parse(line)
+      } catch {
+        return
+      }
+      if (record?.type !== 'match') return
+      const path = record.data?.path?.text
+      const raw = record.data?.lines?.text
+      if (typeof path !== 'string' || typeof raw !== 'string') return
+      const sessionId = idsByPath.get(path)
+      if (sessionId === undefined) return
+      let event
+      try {
+        event = JSON.parse(raw)
+      } catch {
+        return
+      }
+      total += 1
+      const row = buildRow(event, sessionId, literal, caseSensitive)
+      if (row !== null) insertRow(rows, row)
+    }
+
     child.stdout.setEncoding('utf8')
-    child.stdout.on('data', (chunk) => { stdout += chunk })
+    child.stdout.on('data', (chunk) => {
+      buffer += chunk
+      let newline = buffer.indexOf('\n')
+      while (newline >= 0) {
+        consume(buffer.slice(0, newline))
+        buffer = buffer.slice(newline + 1)
+        newline = buffer.indexOf('\n')
+      }
+    })
     child.stderr.setEncoding('utf8')
     child.stderr.on('data', (chunk) => { stderr += chunk })
     child.on('error', (error) => { finish(reject, error) })
     child.on('close', (code) => {
+      consume(buffer.trim())
       // 1 means "no matching lines"; that is an empty result, not a failure.
-      if (code === 1) return finish(resolve, new Map())
+      if (code === 1) return finish(resolve, { total: 0, rows: [] })
       if (code !== 0) return finish(reject, new Error(stderr.trim() === '' ? `rg exited ${code}` : stderr.trim()))
-      finish(resolve, parseCounts(stdout))
+      finish(resolve, { total, rows })
     })
   })
 }
@@ -200,19 +281,20 @@ export function apply(ctx) {
 
       const targets = await resolvePaths(ctx.sessionPersistence, sessions)
       if (targets.length === 0) {
-        sendJson(res, 200, { results: [], elapsedMs: 0 })
+        sendJson(res, 200, { total: 0, rows: [], elapsedMs: 0 })
         return
       }
 
       const started = Date.now()
+      const idsByPath = new Map(targets.map(target => [target.path, target.id]))
       // The response closing before the search settles means the caller went
       // away; the signal kills ripgrep so a superseded query costs nothing.
       const controller = new AbortController()
       const onClose = () => { controller.abort() }
       res.on('close', onClose)
-      let counts
+      let found
       try {
-        counts = await runSearch(targets.map(target => target.path), query.trim(), controller.signal)
+        found = await runSearch(targets.map(target => target.path), idsByPath, query, controller.signal)
       } catch (error) {
         res.off('close', onClose)
         if (controller.signal.aborted) return
@@ -220,13 +302,7 @@ export function apply(ctx) {
         return
       }
       res.off('close', onClose)
-      const results = []
-      for (const target of targets) {
-        const count = counts.get(target.path)
-        if (count !== undefined) results.push({ id: target.id, count })
-      }
-      results.sort((a, b) => b.count - a.count)
-      sendJson(res, 200, { results, elapsedMs: Date.now() - started })
+      sendJson(res, 200, { total: found.total, rows: found.rows, elapsedMs: Date.now() - started })
     },
   }), `livegrep: POST ${SEARCH_PATH}`)
 }

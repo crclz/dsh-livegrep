@@ -34,7 +34,8 @@ window.__ModuleLoader__.load({
       'grep.searching': 'Searching…',
       'grep.empty': 'No user message matches',
       'grep.error': 'Search failed',
-      'grep.hits': '{n} messages',
+      'grep.total': '{n} matches',
+      'grep.totalCapped': '{n} matches, showing the latest {m}',
     };
 
     const zh = {
@@ -55,7 +56,8 @@ window.__ModuleLoader__.load({
       'grep.searching': '搜索中…',
       'grep.empty': '没有用户消息匹配',
       'grep.error': '搜索失败',
-      'grep.hits': '{n} 条',
+      'grep.total': '共 {n} 条',
+      'grep.totalCapped': '共 {n} 条，显示最近 {m} 条',
     };
 
     /** One open/closed store per modal; both seats are root-scoped slots. */
@@ -442,6 +444,14 @@ window.__ModuleLoader__.load({
 .dsh-livegrep-time { flex: none; color: var(--dsw-alias-label-secondary); font-size: 12px; }
 .dsh-livegrep-hit { color: var(--dsw-alias-brand-primary); font-weight: 600; }
 .dsh-livegrep-note { padding: 20px 16px; color: var(--dsw-alias-label-secondary); font-size: 13px; }
+.dsh-livegrep-backdrop-fill { padding: 12px 16px; }
+.dsh-livegrep-panel-grep { height: 100%; max-height: none; }
+.dsh-livegrep-grep-list { flex: 1; overflow: auto; margin: 0; padding: 2px 0; list-style: none; }
+.dsh-livegrep-grep-row { display: flex; align-items: center; gap: 12px; width: 100%; height: 18px; padding: 0 10px; border: 0; background: transparent; color: var(--dsw-alias-label-primary); font: inherit; font-size: 12px; line-height: 18px; text-align: left; white-space: nowrap; cursor: pointer; }
+.dsh-livegrep-grep-row:hover, .dsh-livegrep-grep-row:focus-visible { background: var(--dsw-alias-bg-layer-2); outline: none; }
+.dsh-livegrep-grep-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.dsh-livegrep-grep-meta { flex: none; color: var(--dsw-alias-label-secondary); font-size: 11px; }
+.dsh-livegrep-total { padding: 6px 10px; color: var(--dsw-alias-label-secondary); font-size: 11px; }
 `;
 
     /** Plain magnifier, used by the title search. */
@@ -497,9 +507,9 @@ window.__ModuleLoader__.load({
       }, [store, isOpen]);
     }
 
-    function Backdrop({ onClose, children }) {
+    function Backdrop({ onClose, fill, children }) {
       return h('div', {
-        className: 'dsh-livegrep-backdrop',
+        className: fill === true ? 'dsh-livegrep-backdrop dsh-livegrep-backdrop-fill' : 'dsh-livegrep-backdrop',
         onMouseDown: (event) => { if (event.target === event.currentTarget) onClose(); },
       }, children);
     }
@@ -641,7 +651,7 @@ window.__ModuleLoader__.load({
       const workspaces = useWorkspaces(state => state.items);
       const archivedSessionIds = useWorkspaces(state => state.archivedSessionIds);
       const [query, setQuery] = React.useState('');
-      const [results, setResults] = React.useState([]);
+      const [found, setFound] = React.useState({ total: 0, rows: [] });
       const [phase, setPhase] = React.useState('idle');
       const inputRef = React.useRef(null);
       // The latest session list, read when the debounced request fires so a list
@@ -652,7 +662,7 @@ window.__ModuleLoader__.load({
       React.useEffect(() => {
         if (!isOpen) return;
         setQuery('');
-        setResults([]);
+        setFound({ total: 0, rows: [] });
         setPhase('idle');
       }, [isOpen]);
 
@@ -669,7 +679,7 @@ window.__ModuleLoader__.load({
       React.useEffect(() => {
         if (!isOpen) return undefined;
         if (!enough) {
-          setResults([]);
+          setFound({ total: 0, rows: [] });
           setPhase('idle');
           return undefined;
         }
@@ -687,11 +697,14 @@ window.__ModuleLoader__.load({
             });
             if (!response.ok) throw new Error(`HTTP ${response.status}`);
             const payload = await response.json();
-            setResults(Array.isArray(payload.results) ? payload.results : []);
+            setFound({
+              total: typeof payload.total === 'number' ? payload.total : 0,
+              rows: Array.isArray(payload.rows) ? payload.rows : [],
+            });
             setPhase('done');
           } catch (error) {
             if (controller.signal.aborted) return;
-            setResults([]);
+            setFound({ total: 0, rows: [] });
             setPhase('error');
           }
         }, GREP_DEBOUNCE_MS);
@@ -704,21 +717,7 @@ window.__ModuleLoader__.load({
       if (!isOpen) return null;
 
       const labels = workspaceLabels(workspaces);
-      const rows = [];
-      for (const result of results) {
-        const summary = list.byId[result.id];
-        if (summary === undefined || typeof result.count !== 'number') continue;
-        rows.push({
-          id: result.id,
-          count: result.count,
-          time: summary.updatedAt,
-          title: summary.title === undefined || summary.title.trim() === ''
-            ? summary.displayTitle
-            : summary.title.trim(),
-          workspace: labels.get(result.id) ?? '',
-        });
-      }
-      rows.sort((a, b) => (b.time - a.time) || (b.count - a.count));
+      const now = Date.now();
 
       const open = (id) => {
         grepStore.set(false);
@@ -729,27 +728,32 @@ window.__ModuleLoader__.load({
       if (!enough) body = h('div', { className: 'dsh-livegrep-note' }, t('grep.minLength'));
       else if (phase === 'searching') body = h('div', { className: 'dsh-livegrep-note' }, t('grep.searching'));
       else if (phase === 'error') body = h('div', { className: 'dsh-livegrep-note' }, t('grep.error'));
-      else if (rows.length === 0) body = h('div', { className: 'dsh-livegrep-note' }, t('grep.empty'));
+      else if (found.total === 0) body = h('div', { className: 'dsh-livegrep-note' }, t('grep.empty'));
       else {
-        body = h('ul', { className: 'dsh-livegrep-list' }, rows.map(row => h('li', { key: row.id },
-          h('button', {
-            type: 'button',
-            className: 'dsh-livegrep-row',
-            onClick: () => { open(row.id); },
-          },
-          h('span', { className: 'dsh-livegrep-body' },
-            h('span', { className: 'dsh-livegrep-title' }, row.title),
-            row.workspace === ''
-              ? null
-              : h('span', { className: 'dsh-livegrep-workspace' }, row.workspace)),
-          h('span', { className: 'dsh-livegrep-time' }, t('grep.hits', { n: row.count }))))));
+        body = h(React.Fragment, null,
+          h('ul', { className: 'dsh-livegrep-grep-list' }, found.rows.map(row => h('li', { key: row.id + ':' + row.time },
+            h('button', {
+              type: 'button',
+              className: 'dsh-livegrep-grep-row',
+              onClick: () => { open(row.id); },
+            },
+            h('span', { className: 'dsh-livegrep-grep-text' },
+              row.before ?? '',
+              h('span', { className: 'dsh-livegrep-hit' }, row.match ?? ''),
+              row.after ?? ''),
+            h('span', { className: 'dsh-livegrep-grep-meta' },
+              [labels.get(row.id) ?? '', timeLabel(row.time, now, t)].filter(part => part !== '').join(' · ')))))),
+          h('div', { className: 'dsh-livegrep-total' },
+            found.total > found.rows.length
+              ? t('grep.totalCapped', { n: found.total, m: found.rows.length })
+              : t('grep.total', { n: found.total })));
       }
 
       return h(React.Fragment, null,
         h('style', null, CSS),
-        h(Backdrop, { onClose: () => grepStore.set(false) },
+        h(Backdrop, { fill: true, onClose: () => grepStore.set(false) },
           h('div', {
-            className: 'dsh-livegrep-panel',
+            className: 'dsh-livegrep-panel dsh-livegrep-panel-grep',
             role: 'dialog',
             'aria-modal': 'true',
             'aria-label': t('grep.title'),
@@ -762,13 +766,6 @@ window.__ModuleLoader__.load({
             placeholder: t('grep.placeholder'),
             'aria-label': t('grep.title'),
             onChange: (event) => { setQuery(event.target.value); },
-            onKeyDown: (event) => {
-              if (event.nativeEvent !== undefined && event.nativeEvent.isComposing) return;
-              if (event.key === 'Enter' && rows.length > 0) {
-                event.preventDefault();
-                open(rows[0].id);
-              }
-            },
           }),
           body)));
     }
