@@ -711,7 +711,12 @@ window.__ModuleLoader__.load({
             value: query,
             placeholder: t('dialog.placeholder'),
             'aria-label': t('dialog.title'),
-            onChange: (event) => { setQuery(event.target.value); },
+            // A new query invalidates the old ranking, so the preview restarts
+            // at the first row instead of hovering over a stale offset.
+            onChange: (event) => {
+              setQuery(event.target.value);
+              setSelected(0);
+            },
             onKeyDown: (event) => {
               if (event.key === 'ArrowDown') {
                 event.preventDefault();
@@ -963,7 +968,7 @@ window.__ModuleLoader__.load({
               className: value === mode
                 ? 'dsh-livegrep-mode dsh-livegrep-mode-active'
                 : 'dsh-livegrep-mode',
-              onClick: () => { setMode(value); },
+              onClick: () => { setMode(value); setSelected(0); },
             }, t('mode.' + value)))),
             h('input', {
               ref: inputRef,
@@ -972,7 +977,13 @@ window.__ModuleLoader__.load({
               value: query,
               placeholder: t('grep.placeholder'),
               'aria-label': t('grep.title'),
-              onChange: (event) => { setQuery(event.target.value); },
+              // Same rule as the title search, and it fires on the keystroke
+              // rather than when the debounced answer lands: a new query always
+              // restarts the preview at the first row.
+              onChange: (event) => {
+                setQuery(event.target.value);
+                setSelected(0);
+              },
               onKeyDown: (event) => {
                 if (event.key === 'ArrowDown') {
                   event.preventDefault();
