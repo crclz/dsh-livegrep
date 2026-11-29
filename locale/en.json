@@ -1,7 +1,6 @@
 {
   "meta": {
-    "title": "Livegrep scaffold",
-    "description": "Placeholder bundle for the planned session-title search modal. This build registers no search UI yet.",
-    "detail": "docs/DETAIL.md"
+    "title": "Livegrep",
+    "description": "Adds a search action above Settings at the sidebar foot, a magnifier icon when the sidebar is collapsed. It opens a modal that fuzzy-matches every non-archived Session's Workspace title and Session title like fzf: whitespace-separated terms must all match, matched characters are highlighted, and rows are ordered by update-time bucket (3 days, 7 days, older) and then by match quality. Clicking a row opens that Session. Session content is not searched, and blank, archived, and subagent Sessions are excluded."
   }
 }
