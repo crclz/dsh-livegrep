@@ -1,18 +1,10 @@
 /**
- * Client half of the livegrep bundle.
+ * Client half of the livegrep bundle: two independent sidebar-foot actions.
  *
- * Search target is "workspace name + space + Session title". A query is split
- * on whitespace into terms (fzf extended-mode AND); every term is fuzzy-matched
- * with a port of fzf's FuzzyMatchV2 (Smith-Waterman DP, same constants, char
- * classes and bonus matrix), term scores are summed, and matched code points
- * are reported for highlighting.
- *
- * Ordering keeps time as the first key through hard buckets (<=3 days,
- * <=7 days, older) and then follows fzf exactly: score desc, text length asc,
- * input order. An empty query lists every candidate by update time desc.
- *
- * Metacharacter prefixes (' ^ $ !) and OR groups (|) are not implemented; those
- * characters are ordinary query characters.
+ * - Title search: fuzzy match (an fzf FuzzyMatchV2 port) over
+ *   "workspace title + session title" for every non-archived Session.
+ * - Session grep: literal search of user-message text inside the Session logs,
+ *   executed by the Host half over the ids this half names.
  */
 window.__ModuleLoader__.load({
   id: '@local/dsh-livegrep',
@@ -25,8 +17,8 @@ window.__ModuleLoader__.load({
     const NS = 'dsh-livegrep';
 
     const en = {
-      'action.label': 'Search sessions',
-      'dialog.title': 'Search sessions',
+      'action.label': 'Search session titles',
+      'dialog.title': 'Search session titles',
       'dialog.placeholder': 'Filter workspace and session titles',
       'dialog.empty': 'No session matches',
       'time.now': 'now',
@@ -35,11 +27,19 @@ window.__ModuleLoader__.load({
       'time.days': '{n}d',
       'time.months': '{n}mo',
       'time.years': '{n}y',
+      'grep.label': 'Livegrep sessions',
+      'grep.title': 'Livegrep sessions',
+      'grep.placeholder': 'Type a literal, at least 2 characters',
+      'grep.minLength': 'Type at least 2 characters',
+      'grep.searching': 'Searching…',
+      'grep.empty': 'No user message matches',
+      'grep.error': 'Search failed',
+      'grep.hits': '{n} messages',
     };
 
     const zh = {
-      'action.label': '搜索会话',
-      'dialog.title': '搜索会话',
+      'action.label': '搜索会话标题',
+      'dialog.title': '搜索会话标题',
       'dialog.placeholder': '按工作区名和会话标题过滤',
       'dialog.empty': '没有匹配的会话',
       'time.now': '刚刚',
@@ -48,26 +48,44 @@ window.__ModuleLoader__.load({
       'time.days': '{n}天',
       'time.months': '{n}个月',
       'time.years': '{n}年',
+      'grep.label': 'livegrep 会话',
+      'grep.title': 'livegrep 会话',
+      'grep.placeholder': '输入要查找的字面量，至少 2 个字符',
+      'grep.minLength': '至少输入 2 个字符',
+      'grep.searching': '搜索中…',
+      'grep.empty': '没有用户消息匹配',
+      'grep.error': '搜索失败',
+      'grep.hits': '{n} 条',
     };
 
-    // Modal visibility is shared by two root-scoped slots, so it lives on one
-    // closure store instead of inside either component.
-    const listeners = new Set();
-    let opened = false;
-
-    function setOpened(next) {
-      if (opened === next) return;
-      opened = next;
-      for (const listener of [...listeners]) listener();
+    /** One open/closed store per modal; both seats are root-scoped slots. */
+    function createOpenStore() {
+      const listeners = new Set();
+      let opened = false;
+      return {
+        set(next) {
+          if (opened === next) return;
+          opened = next;
+          for (const listener of [...listeners]) listener();
+        },
+        subscribe(listener) {
+          listeners.add(listener);
+          return () => { listeners.delete(listener); };
+        },
+        get() {
+          return opened;
+        },
+      };
     }
 
-    function subscribe(listener) {
-      listeners.add(listener);
-      return () => { listeners.delete(listener); };
-    }
+    const titleStore = createOpenStore();
+    const grepStore = createOpenStore();
 
-    function useOpened() {
-      return useSyncExternalStore(subscribe, () => opened);
+    function useOpen(store) {
+      return useSyncExternalStore(
+        listener => store.subscribe(listener),
+        () => store.get(),
+      );
     }
 
     /** Same buckets as the sidebar rows' compact relative time. */
@@ -189,12 +207,6 @@ window.__ModuleLoader__.load({
       }
       return matrix;
     })();
-
-    function sameChar(textCode, patternCode, caseSensitive) {
-      if (textCode === patternCode) return true;
-      if (caseSensitive) return false;
-      return textCode === lowerCode(patternCode) || patternCode === lowerCode(textCode);
-    }
 
     /**
      * fzf FuzzyMatchV2 over one term.
@@ -357,7 +369,7 @@ window.__ModuleLoader__.load({
     }
 
     // ---------------------------------------------------------------------
-    // Query parsing and row derivation.
+    // Shared query parsing and row derivation.
     // ---------------------------------------------------------------------
 
     /** Whitespace-split terms with fzf's per-term smart case. */
@@ -388,8 +400,31 @@ window.__ModuleLoader__.load({
       return { workspaceChars, titleChars, chars };
     }
 
-    function CSS() {
-      return `
+    /** Workspace title per Session, first Workspace wins (as the sidebar does). */
+    function workspaceLabels(workspaces) {
+      const labels = new Map();
+      for (const workspace of workspaces) {
+        for (const sessionId of workspace.sessionIds) {
+          if (!labels.has(sessionId)) labels.set(sessionId, workspace.title);
+        }
+      }
+      return labels;
+    }
+
+    /** Non-archived, non-blank, non-subagent Sessions: the searchable set. */
+    function candidateIds(list, archivedSessionIds) {
+      const archived = new Set(archivedSessionIds);
+      const ids = [];
+      for (const id of list.ids) {
+        const summary = list.byId[id];
+        if (summary === undefined) continue;
+        if (summary.blank || summary.origin === 'subagent' || archived.has(summary.id)) continue;
+        ids.push(id);
+      }
+      return ids;
+    }
+
+    const CSS = `
 .dsh-livegrep-action { display: flex; align-items: center; gap: 8px; width: calc(100% + 4px); height: 42px; margin: 8px -2px 0; padding: 0 10px; border: 0; border-radius: 8px; background: transparent; color: var(--dsw-alias-label-primary); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
 .dsh-livegrep-action:hover { background: var(--dsw-alias-bg-layer-2); }
 .dsh-livegrep-action:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: -2px; }
@@ -406,17 +441,33 @@ window.__ModuleLoader__.load({
 .dsh-livegrep-workspace { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dsw-alias-label-secondary); font-size: 12px; }
 .dsh-livegrep-time { flex: none; color: var(--dsw-alias-label-secondary); font-size: 12px; }
 .dsh-livegrep-hit { color: var(--dsw-alias-brand-primary); font-weight: 600; }
-.dsh-livegrep-empty { padding: 20px 16px; color: var(--dsw-alias-label-secondary); font-size: 13px; }
+.dsh-livegrep-note { padding: 20px 16px; color: var(--dsw-alias-label-secondary); font-size: 13px; }
 `;
-    }
 
-    function Magnifier({ size }) {
+    /** Plain magnifier, used by the title search. */
+    function MagnifierIcon({ size, withLines }) {
       return h('svg', {
         viewBox: '0 0 16 16', width: size, height: size, fill: 'none',
         stroke: 'currentColor', strokeWidth: 1.5, strokeLinecap: 'round', 'aria-hidden': true,
       },
-      h('circle', { cx: 7, cy: 7, r: 4.5 }),
-      h('path', { d: 'M10.5 10.5 L14 14' }));
+      h('circle', { cx: 6.5, cy: 6.5, r: 4.5 }),
+      h('path', { d: 'M9.8 9.8 L14 14' }),
+      withLines === true ? h('path', { d: 'M4.6 5.4h3.8M4.6 7.4h2.6' }) : null);
+    }
+
+    function FooterAction({ wide, t, labelKey, withLines, onOpen }) {
+      const label = t(labelKey);
+      return h(React.Fragment, null,
+        h('style', null, CSS),
+        h('button', {
+          type: 'button',
+          className: wide ? 'dsh-livegrep-action' : 'dsh-livegrep-action dsh-livegrep-rail',
+          'aria-label': label,
+          title: label,
+          onClick: onOpen,
+        },
+        h(MagnifierIcon, { size: 16, withLines }),
+        wide ? h('span', null, label) : null));
     }
 
     /** Renders one char run per highlight state, splitting at flag changes. */
@@ -434,25 +485,31 @@ window.__ModuleLoader__.load({
       return out;
     }
 
-    /** Sidebar-foot trigger; the rail state renders the icon alone. */
-    function LivegrepAction({ wide, t, onOpen }) {
-      const label = t('action.label');
-      return h(React.Fragment, null,
-        h('style', null, CSS()),
-        h('button', {
-          type: 'button',
-          className: wide ? 'dsh-livegrep-action' : 'dsh-livegrep-action dsh-livegrep-rail',
-          'aria-label': label,
-          title: label,
-          onClick: onOpen,
-        },
-        h(Magnifier, { size: 16 }),
-        wide ? h('span', null, label) : null));
+    /** Shared event wiring for a modal: Escape and outside-click close it. */
+    function useModalChrome(store, isOpen) {
+      React.useEffect(() => {
+        if (!isOpen) return undefined;
+        const onKeyDown = (event) => {
+          if (event.key === 'Escape') store.set(false);
+        };
+        document.addEventListener('keydown', onKeyDown);
+        return () => { document.removeEventListener('keydown', onKeyDown); };
+      }, [store, isOpen]);
     }
 
-    /** Frame-wide modal; renders nothing while closed. */
-    function LivegrepDialog({ t, useSessions, useWorkspaces, onOpenSession }) {
-      const isOpen = useOpened();
+    function Backdrop({ onClose, children }) {
+      return h('div', {
+        className: 'dsh-livegrep-backdrop',
+        onMouseDown: (event) => { if (event.target === event.currentTarget) onClose(); },
+      }, children);
+    }
+
+    // ---------------------------------------------------------------------
+    // Title search modal.
+    // ---------------------------------------------------------------------
+
+    function TitleSearchDialog({ t, useSessions, useWorkspaces, onOpenSession }) {
+      const isOpen = useOpen(titleStore);
       const list = useSessions(state => state);
       const workspaces = useWorkspaces(state => state.items);
       const archivedSessionIds = useWorkspaces(state => state.archivedSessionIds);
@@ -468,34 +525,18 @@ window.__ModuleLoader__.load({
         if (isOpen && input !== null) input.focus();
       }, [isOpen]);
 
-      React.useEffect(() => {
-        if (!isOpen) return undefined;
-        const onKeyDown = (event) => {
-          if (event.key === 'Escape') setOpened(false);
-        };
-        document.addEventListener('keydown', onKeyDown);
-        return () => { document.removeEventListener('keydown', onKeyDown); };
-      }, [isOpen]);
+      useModalChrome(titleStore, isOpen);
 
       if (!isOpen) return null;
 
-      const archived = new Set(archivedSessionIds);
-      const workspaceLabel = new Map();
-      for (const workspace of workspaces) {
-        for (const sessionId of workspace.sessionIds) {
-          if (!workspaceLabel.has(sessionId)) workspaceLabel.set(sessionId, workspace.title);
-        }
-      }
-
+      const labels = workspaceLabels(workspaces);
       const terms = parseQuery(query);
       const now = Date.now();
       const rows = [];
-      for (const id of list.ids) {
+      for (const id of candidateIds(list, archivedSessionIds)) {
         const summary = list.byId[id];
-        if (summary === undefined) continue;
-        if (summary.blank || summary.origin === 'subagent' || archived.has(summary.id)) continue;
         const title = summary.title === undefined ? '' : summary.title.trim();
-        const workspace = workspaceLabel.get(summary.id) ?? '';
+        const workspace = labels.get(id) ?? '';
         const target = splitTarget(workspace, title);
         let score = 0;
         const hits = new Array(target.chars.length).fill(false);
@@ -510,20 +551,18 @@ window.__ModuleLoader__.load({
           for (const position of result.positions) hits[position] = true;
         }
         if (!matched) continue;
-        const workspaceHits = hits.slice(0, target.workspaceChars.length);
-        const titleHits = target.workspaceChars.length === 0
-          ? hits
-          : hits.slice(target.workspaceChars.length + 1);
         rows.push({
-          id: summary.id,
+          id,
           bucket: recencyBucket(summary.updatedAt, now),
           score,
           length: target.chars.length,
           time: summary.updatedAt,
           workspaceChars: target.workspaceChars,
-          workspaceHits,
+          workspaceHits: hits.slice(0, target.workspaceChars.length),
           titleChars: target.titleChars,
-          titleHits,
+          titleHits: target.workspaceChars.length === 0
+            ? hits
+            : hits.slice(target.workspaceChars.length + 1),
           fallbackTitle: title === '' ? summary.displayTitle : null,
         });
       }
@@ -532,7 +571,7 @@ window.__ModuleLoader__.load({
       else rows.sort((a, b) => (a.bucket - b.bucket) || (b.score - a.score) || (a.length - b.length));
 
       const open = (id) => {
-        setOpened(false);
+        titleStore.set(false);
         onOpenSession(id);
       };
 
@@ -554,39 +593,184 @@ window.__ModuleLoader__.load({
         h('span', { className: 'dsh-livegrep-time' }, timeLabel(row.time, now, t))));
 
       const body = rows.length === 0
-        ? h('div', { className: 'dsh-livegrep-empty' }, t('dialog.empty'))
+        ? h('div', { className: 'dsh-livegrep-note' }, t('dialog.empty'))
         : h('ul', { className: 'dsh-livegrep-list' }, rows.map(rowElement));
 
-      const input = h('input', {
-        ref: inputRef,
-        className: 'dsh-livegrep-input',
-        type: 'text',
-        value: query,
-        placeholder: t('dialog.placeholder'),
-        'aria-label': t('dialog.title'),
-        onChange: (event) => { setQuery(event.target.value); },
-        onKeyDown: (event) => {
-          if (event.nativeEvent !== undefined && event.nativeEvent.isComposing) return;
-          if (event.key === 'Enter' && rows.length > 0) {
-            event.preventDefault();
-            open(rows[0].id);
-          }
-        },
-      });
+      return h(React.Fragment, null,
+        h('style', null, CSS),
+        h(Backdrop, { onClose: () => titleStore.set(false) },
+          h('div', {
+            className: 'dsh-livegrep-panel',
+            role: 'dialog',
+            'aria-modal': 'true',
+            'aria-label': t('dialog.title'),
+          },
+          h('input', {
+            ref: inputRef,
+            className: 'dsh-livegrep-input',
+            type: 'text',
+            value: query,
+            placeholder: t('dialog.placeholder'),
+            'aria-label': t('dialog.title'),
+            onChange: (event) => { setQuery(event.target.value); },
+            onKeyDown: (event) => {
+              if (event.nativeEvent !== undefined && event.nativeEvent.isComposing) return;
+              if (event.key === 'Enter' && rows.length > 0) {
+                event.preventDefault();
+                open(rows[0].id);
+              }
+            },
+          }),
+          body)));
+    }
 
-      const panel = h('div', {
-        className: 'dsh-livegrep-panel',
-        role: 'dialog',
-        'aria-modal': 'true',
-        'aria-label': t('dialog.title'),
-      }, input, body);
+    // ---------------------------------------------------------------------
+    // Session grep modal (literal search over user messages).
+    // ---------------------------------------------------------------------
+
+    const GREP_DEBOUNCE_MS = 300;
+    const GREP_MIN_CODE_POINTS = 2;
+
+    function grepUrl() {
+      return new URL('livegrep/search', document.baseURI).toString();
+    }
+
+    function SessionGrepDialog({ t, useSessions, useWorkspaces, onOpenSession }) {
+      const isOpen = useOpen(grepStore);
+      const list = useSessions(state => state);
+      const workspaces = useWorkspaces(state => state.items);
+      const archivedSessionIds = useWorkspaces(state => state.archivedSessionIds);
+      const [query, setQuery] = React.useState('');
+      const [results, setResults] = React.useState([]);
+      const [phase, setPhase] = React.useState('idle');
+      const inputRef = React.useRef(null);
+      // The latest session list, read when the debounced request fires so a list
+      // update never re-runs a search by itself.
+      const latest = React.useRef({ list, archivedSessionIds });
+      latest.current = { list, archivedSessionIds };
+
+      React.useEffect(() => {
+        if (!isOpen) return;
+        setQuery('');
+        setResults([]);
+        setPhase('idle');
+      }, [isOpen]);
+
+      React.useEffect(() => {
+        const input = inputRef.current;
+        if (isOpen && input !== null) input.focus();
+      }, [isOpen]);
+
+      useModalChrome(grepStore, isOpen);
+
+      const literal = query.trim();
+      const enough = Array.from(literal).length >= GREP_MIN_CODE_POINTS;
+
+      React.useEffect(() => {
+        if (!isOpen) return undefined;
+        if (!enough) {
+          setResults([]);
+          setPhase('idle');
+          return undefined;
+        }
+        const controller = new AbortController();
+        const timer = setTimeout(async () => {
+          setPhase('searching');
+          const snapshot = latest.current;
+          const sessions = candidateIds(snapshot.list, snapshot.archivedSessionIds);
+          try {
+            const response = await fetch(grepUrl(), {
+              method: 'POST',
+              headers: { 'content-type': 'application/json' },
+              body: JSON.stringify({ query: literal, sessions }),
+              signal: controller.signal,
+            });
+            if (!response.ok) throw new Error(`HTTP ${response.status}`);
+            const payload = await response.json();
+            setResults(Array.isArray(payload.results) ? payload.results : []);
+            setPhase('done');
+          } catch (error) {
+            if (controller.signal.aborted) return;
+            setResults([]);
+            setPhase('error');
+          }
+        }, GREP_DEBOUNCE_MS);
+        return () => {
+          clearTimeout(timer);
+          controller.abort();
+        };
+      }, [isOpen, literal, enough]);
+
+      if (!isOpen) return null;
+
+      const labels = workspaceLabels(workspaces);
+      const rows = [];
+      for (const result of results) {
+        const summary = list.byId[result.id];
+        if (summary === undefined || typeof result.count !== 'number') continue;
+        rows.push({
+          id: result.id,
+          count: result.count,
+          time: summary.updatedAt,
+          title: summary.title === undefined || summary.title.trim() === ''
+            ? summary.displayTitle
+            : summary.title.trim(),
+          workspace: labels.get(result.id) ?? '',
+        });
+      }
+      rows.sort((a, b) => (b.time - a.time) || (b.count - a.count));
+
+      const open = (id) => {
+        grepStore.set(false);
+        onOpenSession(id);
+      };
+
+      let body;
+      if (!enough) body = h('div', { className: 'dsh-livegrep-note' }, t('grep.minLength'));
+      else if (phase === 'searching') body = h('div', { className: 'dsh-livegrep-note' }, t('grep.searching'));
+      else if (phase === 'error') body = h('div', { className: 'dsh-livegrep-note' }, t('grep.error'));
+      else if (rows.length === 0) body = h('div', { className: 'dsh-livegrep-note' }, t('grep.empty'));
+      else {
+        body = h('ul', { className: 'dsh-livegrep-list' }, rows.map(row => h('li', { key: row.id },
+          h('button', {
+            type: 'button',
+            className: 'dsh-livegrep-row',
+            onClick: () => { open(row.id); },
+          },
+          h('span', { className: 'dsh-livegrep-body' },
+            h('span', { className: 'dsh-livegrep-title' }, row.title),
+            row.workspace === ''
+              ? null
+              : h('span', { className: 'dsh-livegrep-workspace' }, row.workspace)),
+          h('span', { className: 'dsh-livegrep-time' }, t('grep.hits', { n: row.count }))))));
+      }
 
       return h(React.Fragment, null,
-        h('style', null, CSS()),
-        h('div', {
-          className: 'dsh-livegrep-backdrop',
-          onMouseDown: (event) => { if (event.target === event.currentTarget) setOpened(false); },
-        }, panel));
+        h('style', null, CSS),
+        h(Backdrop, { onClose: () => grepStore.set(false) },
+          h('div', {
+            className: 'dsh-livegrep-panel',
+            role: 'dialog',
+            'aria-modal': 'true',
+            'aria-label': t('grep.title'),
+          },
+          h('input', {
+            ref: inputRef,
+            className: 'dsh-livegrep-input',
+            type: 'text',
+            value: query,
+            placeholder: t('grep.placeholder'),
+            'aria-label': t('grep.title'),
+            onChange: (event) => { setQuery(event.target.value); },
+            onKeyDown: (event) => {
+              if (event.nativeEvent !== undefined && event.nativeEvent.isComposing) return;
+              if (event.key === 'Enter' && rows.length > 0) {
+                event.preventDefault();
+                open(rows[0].id);
+              }
+            },
+          }),
+          body)));
     }
 
     return {
@@ -607,8 +791,24 @@ window.__ModuleLoader__.load({
           id: 'livegrep',
           order: 10,
           locale: NS,
-          inject: () => ({ onOpen: () => setOpened(true) }),
-        }, LivegrepAction));
+          inject: () => ({
+            labelKey: 'action.label',
+            withLines: false,
+            onOpen: () => titleStore.set(true),
+          }),
+        }, FooterAction));
+
+        ctx.slots.inject('sidebar.footer.action', () => ctx.slots.register({
+          name: 'sidebar.footer.action',
+          id: 'livegrep-grep',
+          order: 11,
+          locale: NS,
+          inject: () => ({
+            labelKey: 'grep.label',
+            withLines: true,
+            onOpen: () => grepStore.set(true),
+          }),
+        }, FooterAction));
 
         ctx.slots.inject('shell.overlay', () => ctx.slots.register({
           name: 'shell.overlay',
@@ -616,7 +816,15 @@ window.__ModuleLoader__.load({
           order: 10,
           locale: NS,
           inject: () => ({ onOpenSession: openSession }),
-        }, LivegrepDialog));
+        }, TitleSearchDialog));
+
+        ctx.slots.inject('shell.overlay', () => ctx.slots.register({
+          name: 'shell.overlay',
+          id: 'livegrep-grep',
+          order: 11,
+          locale: NS,
+          inject: () => ({ onOpenSession: openSession }),
+        }, SessionGrepDialog));
       },
     };
   },

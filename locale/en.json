@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Livegrep",
-    "description": "Adds a search action above Settings at the sidebar foot, a magnifier icon when the sidebar is collapsed. It opens a modal that fuzzy-matches every non-archived Session's Workspace title and Session title like fzf: whitespace-separated terms must all match, matched characters are highlighted, and rows are ordered by update-time bucket (3 days, 7 days, older) and then by match quality. Clicking a row opens that Session. Session content is not searched, and blank, archived, and subagent Sessions are excluded."
+    "description": "Adds two actions above Settings at the sidebar foot, magnifier icons when the sidebar is collapsed. \"Search session titles\" fuzzy-matches Workspace and Session titles like fzf. \"Livegrep sessions\" runs a literal ripgrep over the user messages of every non-archived Session log and lists Sessions by match count. Clicking a row opens that Session. Session content is read only for the literal search, on demand; tool calls, reasoning, subagent Sessions, blank and archived Sessions are excluded."
   }
 }
