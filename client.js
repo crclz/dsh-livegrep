@@ -34,6 +34,7 @@ window.__ModuleLoader__.load({
       'grep.searching': 'Searching…',
       'grep.empty': 'No user message matches',
       'grep.error': 'Search failed',
+      'grep.errorReason': 'Search failed: {reason}',
       'mode.space': 'Words',
       'mode.literal': 'Literal',
       'mode.regex': 'Regex',
@@ -63,6 +64,7 @@ window.__ModuleLoader__.load({
       'grep.searching': '搜索中…',
       'grep.empty': '没有用户消息匹配',
       'grep.error': '搜索失败',
+      'grep.errorReason': '搜索失败：{reason}',
       'mode.space': '空格',
       'mode.literal': '字面',
       'mode.regex': '正则',
@@ -732,6 +734,8 @@ window.__ModuleLoader__.load({
 
     const GREP_DEBOUNCE_MS = 300;
     const GREP_MIN_CODE_POINTS = 2;
+    /** Failure reasons are clipped to one line; the full text rides in `title`. */
+    const ERROR_REASON_CHARS = 120;
 
     function grepUrl() {
       return new URL('livegrep/search', document.baseURI).toString();
@@ -759,6 +763,8 @@ window.__ModuleLoader__.load({
       const [mode, setMode] = React.useState('space');
       const [found, setFound] = React.useState({ total: 0, rows: [] });
       const [phase, setPhase] = React.useState('idle');
+      /** Why the last search failed, as the Host reported it; '' means "no reason given". */
+      const [failure, setFailure] = React.useState('');
       const [selected, setSelected] = React.useState(0);
       const inputRef = React.useRef(null);
       const listRef = React.useRef(null);
@@ -773,6 +779,7 @@ window.__ModuleLoader__.load({
         setMode('space');
         setFound({ total: 0, rows: [] });
         setPhase('idle');
+        setFailure('');
         setSelected(0);
       }, [isOpen]);
 
@@ -791,11 +798,13 @@ window.__ModuleLoader__.load({
         if (!enough) {
           setFound({ total: 0, rows: [] });
           setPhase('idle');
+          setFailure('');
           return undefined;
         }
         const controller = new AbortController();
         const timer = setTimeout(async () => {
           setPhase('searching');
+          setFailure('');
           const snapshot = latest.current;
           const sessions = candidateIds(snapshot.list, snapshot.archivedSessionIds);
           try {
@@ -805,9 +814,26 @@ window.__ModuleLoader__.load({
               body: JSON.stringify({ query, mode, sessions }),
               signal: controller.signal,
             });
-            const payload = await response.json();
+            // A failure is often not JSON at all (a 404 for an unregistered
+            // route, a proxy's HTML 502); read text first so the status alone
+            // can still explain the failure.
+            const text = await response.text();
+            let payload;
+            try {
+              payload = text === '' ? undefined : JSON.parse(text);
+            } catch {
+              payload = undefined;
+            }
             if (!response.ok) {
+              const reason = typeof payload?.message === 'string' ? payload.message.trim() : '';
+              setFailure(reason === '' ? 'HTTP ' + response.status : reason);
               setPhase(payload?.code === 'bad-regex' ? 'bad-regex' : 'error');
+              setFound({ total: 0, rows: [] });
+              return;
+            }
+            if (payload === undefined) {
+              setFailure('HTTP ' + response.status + ', body is not JSON');
+              setPhase('error');
               setFound({ total: 0, rows: [] });
               return;
             }
@@ -820,6 +846,7 @@ window.__ModuleLoader__.load({
           } catch (error) {
             if (controller.signal.aborted) return;
             setFound({ total: 0, rows: [] });
+            setFailure(error instanceof Error && error.message !== '' ? error.message : '');
             setPhase('error');
           }
         }, GREP_DEBOUNCE_MS);
@@ -857,11 +884,25 @@ window.__ModuleLoader__.load({
 
       const previewRow = active >= 0 ? found.rows[active] : undefined;
 
+      // One line, screenshot-diagnosable: the reason the Host reported, clipped
+      // so a multi-line rg stderr cannot push the panel apart; the untouched
+      // text stays reachable through the tooltip.
+      const failureNote = () => {
+        const full = failure.replace(/\s+/g, ' ').trim();
+        const shown = clip(full, ERROR_REASON_CHARS, 'start');
+        return h('div', {
+          className: 'dsh-livegrep-note',
+          title: shown.clipped ? full : undefined,
+        }, full === ''
+          ? t('grep.error')
+          : t('grep.errorReason', { reason: shown.text + (shown.clipped ? '…' : '') }));
+      };
+
       let body;
       if (!enough) body = h('div', { className: 'dsh-livegrep-note' }, t('grep.minLength'));
       else if (phase === 'searching') body = h('div', { className: 'dsh-livegrep-note' }, t('grep.searching'));
       else if (phase === 'bad-regex') body = h('div', { className: 'dsh-livegrep-note' }, t('grep.badRegex'));
-      else if (phase === 'error') body = h('div', { className: 'dsh-livegrep-note' }, t('grep.error'));
+      else if (phase === 'error') body = failureNote();
       else if (found.total === 0) body = h('div', { className: 'dsh-livegrep-note' }, t('grep.empty'));
       else {
         body = h(React.Fragment, null,

@@ -444,7 +444,13 @@ export function apply(ctx) {
       } catch (error) {
         res.off('close', onClose)
         if (controller.signal.aborted) return
-        sendJson(res, 500, { code: 'search-failed', message: error instanceof Error ? error.message : String(error) })
+        // `spawn rg ENOENT` names the symptom and hides the remedy; a missing
+        // binary is the one failure the user can fix without our help.
+        const missing = typeof error === 'object' && error !== null && error.code === 'ENOENT'
+        const message = missing
+          ? 'rg (ripgrep) not found on PATH — install ripgrep'
+          : error instanceof Error ? error.message : String(error)
+        sendJson(res, 500, { code: 'search-failed', message })
         return
       }
       res.off('close', onClose)
