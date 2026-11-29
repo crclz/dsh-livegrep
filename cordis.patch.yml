@@ -1,0 +1,3 @@
+- insert:
+    - id: dsh-livegrep
+      name: '@local/dsh-livegrep'

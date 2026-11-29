@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Livegrep 脚手架",
+    "description": "会话标题搜索弹窗的占位包。当前版本还没有注册任何搜索界面。",
+    "detail": "docs/DETAIL.md"
+  }
+}

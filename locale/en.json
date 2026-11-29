@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Livegrep scaffold",
+    "description": "Placeholder bundle for the planned session-title search modal. This build registers no search UI yet.",
+    "detail": "docs/DETAIL.md"
+  }
+}
