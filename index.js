@@ -24,8 +24,10 @@ export const SEARCH_PATH = '/livegrep/search'
 
 /** Rows kept (and rendered) at most; the response still reports the full count. */
 export const MAX_ROWS = 50
-/** Context characters shown on each side of the first match in a message. */
-export const CONTEXT_CHARS = 30
+/** Context characters returned before the first match in a message. */
+export const CONTEXT_BEFORE_CHARS = 150
+/** Context characters returned after the first match; the tail is where answers usually are. */
+export const CONTEXT_AFTER_CHARS = 450
 /** Request bodies carry a query and a bounded id list; anything larger is hostile. */
 const MAX_BODY_BYTES = 256 * 1024
 /** One request may name at most this many Sessions. */
@@ -98,9 +100,9 @@ export function buildRow(event, sessionId, literal, caseSensitive) {
   return {
     id: sessionId,
     time: typeof event.time === 'number' ? event.time : 0,
-    before: collapse(text.slice(Math.max(0, at - CONTEXT_CHARS), at)),
+    before: collapse(text.slice(Math.max(0, at - CONTEXT_BEFORE_CHARS), at)),
     match: text.slice(at, end),
-    after: collapse(text.slice(end, end + CONTEXT_CHARS)),
+    after: collapse(text.slice(end, end + CONTEXT_AFTER_CHARS)),
   }
 }
 

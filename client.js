@@ -446,9 +446,11 @@ window.__ModuleLoader__.load({
 .dsh-livegrep-note { padding: 20px 16px; color: var(--dsw-alias-label-secondary); font-size: 13px; }
 .dsh-livegrep-backdrop-fill { padding: 12px 16px; }
 .dsh-livegrep-panel-grep { width: min(1100px, 96vw); height: 100%; max-height: none; }
-.dsh-livegrep-grep-list { flex: 1; overflow: auto; margin: 0; padding: 2px 0; list-style: none; }
+.dsh-livegrep-split { display: flex; flex: 1; min-height: 0; }
+.dsh-livegrep-grep-list { flex: 1 1 70%; min-width: 0; overflow: auto; margin: 0; padding: 2px 0; list-style: none; }
+.dsh-livegrep-grep-preview { flex: 0 0 30%; min-width: 0; overflow: auto; padding: 8px 12px; border-left: 1px solid var(--dsw-alias-border-l1); font-size: 12px; line-height: 18px; white-space: pre-wrap; word-break: break-word; color: var(--dsw-alias-label-primary); }
 .dsh-livegrep-grep-row { display: flex; align-items: center; gap: 12px; width: 100%; height: 18px; padding: 0 10px; border: 0; background: transparent; color: var(--dsw-alias-label-primary); font: inherit; font-size: 12px; line-height: 18px; text-align: left; white-space: nowrap; cursor: pointer; }
-.dsh-livegrep-grep-row:hover, .dsh-livegrep-grep-row:focus-visible { background: var(--dsw-alias-bg-layer-2); outline: none; }
+.dsh-livegrep-grep-row:hover, .dsh-livegrep-grep-row:focus-visible, .dsh-livegrep-grep-row-active { background: var(--dsw-alias-bg-layer-2); outline: none; }
 .dsh-livegrep-grep-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .dsh-livegrep-grep-meta { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--dsw-alias-label-secondary); font-size: 11px; }
 .dsh-livegrep-grep-time { flex: none; color: var(--dsw-alias-label-secondary); font-size: 11px; }
@@ -646,6 +648,19 @@ window.__ModuleLoader__.load({
       return new URL('livegrep/search', document.baseURI).toString();
     }
 
+    /** Row context characters kept on each side; the preview carries the rest. */
+    const ROW_CONTEXT_CHARS = 30;
+
+    /** Keep the end (`side: 'end'`) or the start (`side: 'start'`) of one string. */
+    function clip(value, chars, side) {
+      const points = Array.from(value);
+      if (points.length <= chars) return { text: value, clipped: false };
+      return {
+        text: side === 'start' ? points.slice(0, chars).join('') : points.slice(-chars).join(''),
+        clipped: true,
+      };
+    }
+
     function SessionGrepDialog({ t, useSessions, useWorkspaces, onOpenSession }) {
       const isOpen = useOpen(grepStore);
       const list = useSessions(state => state);
@@ -654,7 +669,9 @@ window.__ModuleLoader__.load({
       const [query, setQuery] = React.useState('');
       const [found, setFound] = React.useState({ total: 0, rows: [] });
       const [phase, setPhase] = React.useState('idle');
+      const [selected, setSelected] = React.useState(0);
       const inputRef = React.useRef(null);
+      const listRef = React.useRef(null);
       // The latest session list, read when the debounced request fires so a list
       // update never re-runs a search by itself.
       const latest = React.useRef({ list, archivedSessionIds });
@@ -665,6 +682,7 @@ window.__ModuleLoader__.load({
         setQuery('');
         setFound({ total: 0, rows: [] });
         setPhase('idle');
+        setSelected(0);
       }, [isOpen]);
 
       React.useEffect(() => {
@@ -702,6 +720,7 @@ window.__ModuleLoader__.load({
               total: typeof payload.total === 'number' ? payload.total : 0,
               rows: Array.isArray(payload.rows) ? payload.rows : [],
             });
+            setSelected(0);
             setPhase('done');
           } catch (error) {
             if (controller.signal.aborted) return;
@@ -714,6 +733,16 @@ window.__ModuleLoader__.load({
           controller.abort();
         };
       }, [isOpen, literal, enough]);
+
+      const active = found.rows.length === 0 ? -1 : Math.min(selected, found.rows.length - 1);
+
+      // Keep the selected row inside the list viewport.
+      React.useEffect(() => {
+        const node = listRef.current;
+        if (node === null || active < 0) return;
+        const child = node.children[active];
+        if (child !== undefined) child.scrollIntoView({ block: 'nearest' });
+      }, [active, found]);
 
       if (!isOpen) return null;
 
@@ -731,6 +760,8 @@ window.__ModuleLoader__.load({
         onOpenSession(id);
       };
 
+      const previewRow = active >= 0 ? found.rows[active] : undefined;
+
       let body;
       if (!enough) body = h('div', { className: 'dsh-livegrep-note' }, t('grep.minLength'));
       else if (phase === 'searching') body = h('div', { className: 'dsh-livegrep-note' }, t('grep.searching'));
@@ -738,19 +769,36 @@ window.__ModuleLoader__.load({
       else if (found.total === 0) body = h('div', { className: 'dsh-livegrep-note' }, t('grep.empty'));
       else {
         body = h(React.Fragment, null,
-          h('ul', { className: 'dsh-livegrep-grep-list' }, found.rows.map(row => h('li', { key: row.id + ':' + row.time },
-            h('button', {
-              type: 'button',
-              className: 'dsh-livegrep-grep-row',
-              onClick: () => { open(row.id); },
-            },
-            h('span', { className: 'dsh-livegrep-grep-text' },
-              row.before ?? '',
-              h('span', { className: 'dsh-livegrep-hit' }, row.match ?? ''),
-              row.after ?? ''),
-            h('span', { className: 'dsh-livegrep-grep-meta' },
-              [labels.get(row.id) ?? '', titleOf(row.id)].filter(part => part !== '').join(' · ')),
-            h('span', { className: 'dsh-livegrep-grep-time' }, timeLabel(row.time, now, t)))))),
+          h('div', { className: 'dsh-livegrep-split' },
+            h('ul', { className: 'dsh-livegrep-grep-list', ref: listRef },
+              found.rows.map((row, index) => {
+                const before = clip(row.before ?? '', ROW_CONTEXT_CHARS, 'end');
+                const after = clip(row.after ?? '', ROW_CONTEXT_CHARS, 'start');
+                return h('li', { key: row.id + ':' + row.time },
+                  h('button', {
+                    type: 'button',
+                    className: index === active
+                      ? 'dsh-livegrep-grep-row dsh-livegrep-grep-row-active'
+                      : 'dsh-livegrep-grep-row',
+                    onClick: () => { open(row.id); },
+                  },
+                  h('span', { className: 'dsh-livegrep-grep-text' },
+                    before.clipped ? '…' : '',
+                    before.text,
+                    h('span', { className: 'dsh-livegrep-hit' }, row.match ?? ''),
+                    after.text,
+                    after.clipped ? '…' : ''),
+                  h('span', { className: 'dsh-livegrep-grep-meta' },
+                    [labels.get(row.id) ?? '', titleOf(row.id)].filter(part => part !== '').join(' · ')),
+                  h('span', { className: 'dsh-livegrep-grep-time' }, timeLabel(row.time, now, t))));
+              })),
+            h('div', { className: 'dsh-livegrep-grep-preview' },
+              previewRow === undefined
+                ? null
+                : h(React.Fragment, null,
+                  previewRow.before ?? '',
+                  h('span', { className: 'dsh-livegrep-hit' }, previewRow.match ?? ''),
+                  previewRow.after ?? ''))),
           h('div', { className: 'dsh-livegrep-total' },
             found.total > found.rows.length
               ? t('grep.totalCapped', { n: found.total, m: found.rows.length })
@@ -774,6 +822,15 @@ window.__ModuleLoader__.load({
             placeholder: t('grep.placeholder'),
             'aria-label': t('grep.title'),
             onChange: (event) => { setQuery(event.target.value); },
+            onKeyDown: (event) => {
+              if (event.key === 'ArrowDown') {
+                event.preventDefault();
+                setSelected(current => Math.min(current + 1, Math.max(found.rows.length - 1, 0)));
+              } else if (event.key === 'ArrowUp') {
+                event.preventDefault();
+                setSelected(current => Math.max(current - 1, 0));
+              }
+            },
           }),
           body)));
     }
