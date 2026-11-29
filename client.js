@@ -34,6 +34,9 @@ window.__ModuleLoader__.load({
       'grep.searching': 'Searching…',
       'grep.empty': 'No user message matches',
       'grep.error': 'Search failed',
+      'preview.loading': 'Loading…',
+      'preview.error': 'Could not read',
+      'preview.empty': 'No user messages',
       'grep.total': '{n} matches',
       'grep.totalCapped': '{n} matches, showing the latest {m}',
     };
@@ -56,6 +59,9 @@ window.__ModuleLoader__.load({
       'grep.searching': '搜索中…',
       'grep.empty': '没有用户消息匹配',
       'grep.error': '搜索失败',
+      'preview.loading': '加载中…',
+      'preview.error': '读取失败',
+      'preview.empty': '没有用户消息',
       'grep.total': '共 {n} 条',
       'grep.totalCapped': '共 {n} 条，显示最近 {m} 条',
     };
@@ -393,12 +399,13 @@ window.__ModuleLoader__.load({
       return 2;
     }
 
+    /** The fzf target: "workspace/title", the same text the row displays. */
     function splitTarget(workspace, title) {
       const workspaceChars = Array.from(workspace, ch => ch.codePointAt(0));
       const titleChars = Array.from(title, ch => ch.codePointAt(0));
       const chars = workspaceChars.length === 0
         ? titleChars
-        : workspaceChars.concat([32], titleChars);
+        : workspaceChars.concat([47], titleChars);
       return { workspaceChars, titleChars, chars };
     }
 
@@ -455,6 +462,15 @@ window.__ModuleLoader__.load({
 .dsh-livegrep-grep-meta { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--dsw-alias-label-secondary); font-size: 11px; }
 .dsh-livegrep-grep-time { flex: none; color: var(--dsw-alias-label-secondary); font-size: 11px; }
 .dsh-livegrep-total { padding: 6px 10px; color: var(--dsw-alias-label-secondary); font-size: 11px; }
+.dsh-livegrep-panel-wide { width: min(1100px, 96vw); height: calc(50vh - 12px); max-height: none; }
+.dsh-livegrep-title-list { flex: 1 1 60%; min-width: 0; overflow: auto; margin: 0; padding: 2px 0; list-style: none; }
+.dsh-livegrep-title-row { display: flex; align-items: center; gap: 12px; width: 100%; height: 40.5px; padding: 0 14px; border: 0; background: transparent; color: var(--dsw-alias-label-primary); font: inherit; font-size: 15px; line-height: 40.5px; text-align: left; white-space: nowrap; cursor: pointer; }
+.dsh-livegrep-title-row:hover, .dsh-livegrep-title-row:focus-visible, .dsh-livegrep-title-row-active { background: var(--dsw-alias-bg-layer-2); outline: none; }
+.dsh-livegrep-title-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.dsh-livegrep-preview { flex: 0 0 40%; min-width: 0; overflow: auto; padding: 6px 12px; border-left: 1px solid var(--dsw-alias-border-l1); font-size: 14px; line-height: 21px; white-space: pre-wrap; word-break: break-word; }
+.dsh-livegrep-preview-note { color: var(--dsw-alias-label-secondary); font-size: 14px; line-height: 21px; }
+.dsh-livegrep-preview-item { padding: 4px 0; }
+.dsh-livegrep-preview-item + .dsh-livegrep-preview-item { border-top: 1px solid var(--dsw-alias-border-l1); }
 `;
 
     /** Plain magnifier, used by the title search. */
@@ -521,16 +537,32 @@ window.__ModuleLoader__.load({
     // Title search modal.
     // ---------------------------------------------------------------------
 
-    function TitleSearchDialog({ t, useSessions, useWorkspaces, onOpenSession }) {
+    /** Preview clips each message to this many code points. */
+    const PREVIEW_CHARS = 100
+
+    /** First `chars` code points, with an ellipsis when trimmed. */
+    function truncate(value, chars) {
+      const points = Array.from(value);
+      return points.length <= chars ? value : points.slice(0, chars).join('') + '…';
+    }
+
+    function TitleSearchDialog({ t, useSessions, useWorkspaces, onOpenSession, loadRecent }) {
       const isOpen = useOpen(titleStore);
       const list = useSessions(state => state);
       const workspaces = useWorkspaces(state => state.items);
       const archivedSessionIds = useWorkspaces(state => state.archivedSessionIds);
       const [query, setQuery] = React.useState('');
+      const [selected, setSelected] = React.useState(0);
+      const [preview, setPreview] = React.useState({ phase: 'idle', messages: [] });
       const inputRef = React.useRef(null);
+      const listRef = React.useRef(null);
+      const loadRef = React.useRef(loadRecent);
+      loadRef.current = loadRecent;
 
       React.useEffect(() => {
-        if (isOpen) setQuery('');
+        if (!isOpen) return;
+        setQuery('');
+        setSelected(0);
       }, [isOpen]);
 
       React.useEffect(() => {
@@ -539,8 +571,6 @@ window.__ModuleLoader__.load({
       }, [isOpen]);
 
       useModalChrome(titleStore, isOpen);
-
-      if (!isOpen) return null;
 
       const labels = workspaceLabels(workspaces);
       const terms = parseQuery(query);
@@ -570,50 +600,90 @@ window.__ModuleLoader__.load({
           score,
           length: target.chars.length,
           time: summary.updatedAt,
-          workspaceChars: target.workspaceChars,
-          workspaceHits: hits.slice(0, target.workspaceChars.length),
-          titleChars: target.titleChars,
-          titleHits: target.workspaceChars.length === 0
-            ? hits
-            : hits.slice(target.workspaceChars.length + 1),
-          fallbackTitle: title === '' ? summary.displayTitle : null,
+          chars: target.chars,
+          hits,
+          fallbackTitle: title === '',
+          display: title === '' ? summary.displayTitle : null,
         });
       }
 
       if (terms.length === 0) rows.sort((a, b) => b.time - a.time);
       else rows.sort((a, b) => (a.bucket - b.bucket) || (b.score - a.score) || (a.length - b.length));
 
+      const active = rows.length === 0 ? -1 : Math.min(selected, rows.length - 1);
+      const activeId = active >= 0 ? rows[active].id : undefined;
+
+      React.useEffect(() => {
+        if (!isOpen || activeId === undefined) {
+          setPreview({ phase: 'idle', messages: [] });
+          return undefined;
+        }
+        const controller = new AbortController();
+        setPreview({ phase: 'loading', messages: [] });
+        Promise.resolve()
+          .then(() => loadRef.current(activeId, controller.signal))
+          .then((messages) => {
+            if (controller.signal.aborted) return;
+            setPreview({ phase: 'done', messages: Array.isArray(messages) ? messages : [] });
+          })
+          .catch(() => {
+            if (controller.signal.aborted) return;
+            setPreview({ phase: 'error', messages: [] });
+          });
+        return () => { controller.abort(); };
+      }, [isOpen, activeId]);
+
+      React.useEffect(() => {
+        const node = listRef.current;
+        if (node === null || active < 0) return;
+        const child = node.children[active];
+        if (child !== undefined) child.scrollIntoView({ block: 'nearest' });
+      }, [active]);
+
+      if (!isOpen) return null;
+
       const open = (id) => {
         titleStore.set(false);
         onOpenSession(id);
       };
 
-      const rowElement = (row) => h('li', { key: row.id },
-        h('button', {
-          type: 'button',
-          className: 'dsh-livegrep-row',
-          onClick: () => { open(row.id); },
-        },
-        h('span', { className: 'dsh-livegrep-body' },
-          h('span', { className: 'dsh-livegrep-title' },
-            row.fallbackTitle === null
-              ? highlighted(row.titleChars, row.titleHits)
-              : row.fallbackTitle),
-          row.workspaceChars.length === 0
-            ? null
-            : h('span', { className: 'dsh-livegrep-workspace' },
-              highlighted(row.workspaceChars, row.workspaceHits))),
-        h('span', { className: 'dsh-livegrep-time' }, timeLabel(row.time, now, t))));
+      let previewBody;
+      if (preview.phase === 'loading') previewBody = h('div', { className: 'dsh-livegrep-preview-note' }, t('preview.loading'));
+      else if (preview.phase === 'error') previewBody = h('div', { className: 'dsh-livegrep-preview-note' }, t('preview.error'));
+      else if (preview.messages.length === 0) previewBody = h('div', { className: 'dsh-livegrep-preview-note' }, t('preview.empty'));
+      else {
+        previewBody = preview.messages.map((text, index) => h('div', {
+          key: index,
+          className: 'dsh-livegrep-preview-item',
+        }, truncate(text, PREVIEW_CHARS)));
+      }
 
       const body = rows.length === 0
         ? h('div', { className: 'dsh-livegrep-note' }, t('dialog.empty'))
-        : h('ul', { className: 'dsh-livegrep-list' }, rows.map(rowElement));
+        : h('div', { className: 'dsh-livegrep-split' },
+          h('ul', { className: 'dsh-livegrep-title-list', ref: listRef }, rows.map((row, index) => h('li', { key: row.id },
+            h('button', {
+              type: 'button',
+              className: index === active
+                ? 'dsh-livegrep-title-row dsh-livegrep-title-row-active'
+                : 'dsh-livegrep-title-row',
+              onClick: () => {
+                if (index === active) open(row.id);
+                else setSelected(index);
+              },
+            },
+            h('span', { className: 'dsh-livegrep-title-text' },
+              row.fallbackTitle
+                ? row.display
+                : highlighted(row.chars, row.hits)),
+            h('span', { className: 'dsh-livegrep-time' }, timeLabel(row.time, now, t)))))),
+          h('div', { className: 'dsh-livegrep-preview' }, previewBody));
 
       return h(React.Fragment, null,
         h('style', null, CSS),
-        h(Backdrop, { onClose: () => titleStore.set(false) },
+        h(Backdrop, { fill: true, onClose: () => titleStore.set(false) },
           h('div', {
-            className: 'dsh-livegrep-panel',
+            className: 'dsh-livegrep-panel dsh-livegrep-panel-wide',
             role: 'dialog',
             'aria-modal': 'true',
             'aria-label': t('dialog.title'),
@@ -627,10 +697,15 @@ window.__ModuleLoader__.load({
             'aria-label': t('dialog.title'),
             onChange: (event) => { setQuery(event.target.value); },
             onKeyDown: (event) => {
-              if (event.nativeEvent !== undefined && event.nativeEvent.isComposing) return;
-              if (event.key === 'Enter' && rows.length > 0) {
+              if (event.key === 'ArrowDown') {
                 event.preventDefault();
-                open(rows[0].id);
+                setSelected(current => Math.min(current + 1, Math.max(rows.length - 1, 0)));
+              } else if (event.key === 'ArrowUp') {
+                event.preventDefault();
+                setSelected(current => Math.max(current - 1, 0));
+              } else if (event.key === 'Enter' && activeId !== undefined) {
+                event.preventDefault();
+                open(activeId);
               }
             },
           }),
@@ -848,6 +923,19 @@ window.__ModuleLoader__.load({
           workspaceNavigation.openSession(sessionId);
         };
 
+        /** Newest user messages of one Session, newest first, via the Host route. */
+        const loadRecent = async (sessionId, signal) => {
+          const response = await fetch(new URL('livegrep/recent', document.baseURI).toString(), {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ session: sessionId }),
+            signal,
+          });
+          if (!response.ok) throw new Error(`HTTP ${response.status}`);
+          const payload = await response.json();
+          return Array.isArray(payload.messages) ? payload.messages : [];
+        };
+
         ctx.slots.inject('sidebar.footer.action', () => ctx.slots.register({
           name: 'sidebar.footer.action',
           id: 'livegrep',
@@ -877,7 +965,7 @@ window.__ModuleLoader__.load({
           id: 'livegrep',
           order: 10,
           locale: NS,
-          inject: () => ({ onOpenSession: openSession }),
+          inject: () => ({ onOpenSession: openSession, loadRecent }),
         }, TitleSearchDialog));
 
         ctx.slots.inject('shell.overlay', () => ctx.slots.register({
