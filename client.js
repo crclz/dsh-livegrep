@@ -445,12 +445,13 @@ window.__ModuleLoader__.load({
 .dsh-livegrep-hit { color: var(--dsw-alias-brand-primary); font-weight: 600; }
 .dsh-livegrep-note { padding: 20px 16px; color: var(--dsw-alias-label-secondary); font-size: 13px; }
 .dsh-livegrep-backdrop-fill { padding: 12px 16px; }
-.dsh-livegrep-panel-grep { height: 100%; max-height: none; }
+.dsh-livegrep-panel-grep { width: min(1100px, 96vw); height: 100%; max-height: none; }
 .dsh-livegrep-grep-list { flex: 1; overflow: auto; margin: 0; padding: 2px 0; list-style: none; }
 .dsh-livegrep-grep-row { display: flex; align-items: center; gap: 12px; width: 100%; height: 18px; padding: 0 10px; border: 0; background: transparent; color: var(--dsw-alias-label-primary); font: inherit; font-size: 12px; line-height: 18px; text-align: left; white-space: nowrap; cursor: pointer; }
 .dsh-livegrep-grep-row:hover, .dsh-livegrep-grep-row:focus-visible { background: var(--dsw-alias-bg-layer-2); outline: none; }
 .dsh-livegrep-grep-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.dsh-livegrep-grep-meta { flex: none; color: var(--dsw-alias-label-secondary); font-size: 11px; }
+.dsh-livegrep-grep-meta { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--dsw-alias-label-secondary); font-size: 11px; }
+.dsh-livegrep-grep-time { flex: none; color: var(--dsw-alias-label-secondary); font-size: 11px; }
 .dsh-livegrep-total { padding: 6px 10px; color: var(--dsw-alias-label-secondary); font-size: 11px; }
 `;
 
@@ -718,6 +719,12 @@ window.__ModuleLoader__.load({
 
       const labels = workspaceLabels(workspaces);
       const now = Date.now();
+      const titleOf = (id) => {
+        const summary = list.byId[id];
+        if (summary === undefined) return '';
+        const title = summary.title === undefined ? '' : summary.title.trim();
+        return title === '' ? summary.displayTitle : title;
+      };
 
       const open = (id) => {
         grepStore.set(false);
@@ -742,7 +749,8 @@ window.__ModuleLoader__.load({
               h('span', { className: 'dsh-livegrep-hit' }, row.match ?? ''),
               row.after ?? ''),
             h('span', { className: 'dsh-livegrep-grep-meta' },
-              [labels.get(row.id) ?? '', timeLabel(row.time, now, t)].filter(part => part !== '').join(' · ')))))),
+              [labels.get(row.id) ?? '', titleOf(row.id)].filter(part => part !== '').join(' · ')),
+            h('span', { className: 'dsh-livegrep-grep-time' }, timeLabel(row.time, now, t)))))),
           h('div', { className: 'dsh-livegrep-total' },
             found.total > found.rows.length
               ? t('grep.totalCapped', { n: found.total, m: found.rows.length })

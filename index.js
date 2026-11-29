@@ -175,6 +175,9 @@ export function runSearch(paths, idsByPath, query, signal) {
       } catch {
         return
       }
+      // Only text the human typed: DSH also stores injected context (skill
+      // bodies, AGENTS.md, time context, agent messages) as user messages.
+      if (event?.data?.source?.kind !== 'user') return
       total += 1
       const row = buildRow(event, sessionId, literal, caseSensitive)
       if (row !== null) insertRow(rows, row)
