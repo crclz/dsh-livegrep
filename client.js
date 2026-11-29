@@ -917,7 +917,12 @@ window.__ModuleLoader__.load({
                     className: index === active
                       ? 'dsh-livegrep-grep-row dsh-livegrep-grep-row-active'
                       : 'dsh-livegrep-grep-row',
-                    onClick: () => { open(row.id); },
+                    // Same contract as the title search: the first click selects
+                    // (and moves the preview), a click on the selected row opens.
+                    onClick: () => {
+                      if (index === active) open(row.id);
+                      else setSelected(index);
+                    },
                   },
                   h('span', { className: 'dsh-livegrep-grep-text' },
                     before.clipped ? '…' : '',
@@ -975,6 +980,9 @@ window.__ModuleLoader__.load({
                 } else if (event.key === 'ArrowUp') {
                   event.preventDefault();
                   setSelected(current => Math.max(current - 1, 0));
+                } else if (event.key === 'Enter' && phase === 'done' && active >= 0) {
+                  event.preventDefault();
+                  open(found.rows[active].id);
                 }
               },
             })),
