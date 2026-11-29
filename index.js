@@ -48,9 +48,85 @@ const MAX_QUERY_CODE_POINTS = 200
  * @param query - user text, never treated as a pattern.
  * @returns the anchored, regex-escaped pattern.
  */
-export function buildPattern(query) {
-  const escaped = query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  return `^\\{"type":"user/message".*${escaped}`
+/** Supported livegrep modes. */
+export const MODES = Object.freeze(['space', 'literal', 'regex'])
+/** Shortest accepted query, in code points. */
+export const MIN_QUERY_CODE_POINTS = 2
+
+/** Escape a literal so ripgrep reads it as text. */
+function escapeRegex(text) {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+/** Escape exactly the characters JSON encoding turns into an escape sequence. */
+function jsonEscape(text) {
+  return text.replace(/[\\"]/g, match => '\\' + match)
+}
+
+/** Whitespace-separated terms of the space mode. */
+function spaceTokens(query) {
+  return query.split(/\s+/).filter(token => token !== '')
+}
+
+/** Longest term, used as the ripgrep prefilter because it is the most selective. */
+function prefilterToken(query) {
+  let best = ''
+  for (const token of spaceTokens(query)) {
+    if (Array.from(token).length > Array.from(best).length) best = token
+  }
+  return best
+}
+
+/**
+ * Build the ripgrep pattern that prefilters one query.
+ * @param query - raw user text; the literal and regex modes are never trimmed.
+ * @param mode - space, literal, or regex.
+ */
+export function buildPattern(query, mode) {
+  let body
+  if (mode === 'regex') body = query
+  else if (mode === 'space') body = escapeRegex(jsonEscape(prefilterToken(query)))
+  else body = escapeRegex(jsonEscape(query))
+  return `^\\{"type":"user/message".*${body}`
+}
+
+/**
+ * Compile the decoded-text matcher for one query.
+ * @returns an object whose `locate(text)` returns the leftmost match span, or null.
+ * @throws when the regex mode pattern is invalid.
+ */
+export function compileMatcher(query, mode) {
+  if (mode === 'regex') {
+    const regex = new RegExp(query, 'i')
+    return {
+      locate(text) {
+        const match = regex.exec(text)
+        return match === null ? null : { index: match.index, length: match[0].length }
+      },
+    }
+  }
+  if (mode === 'literal') {
+    const needle = query.toLowerCase()
+    return {
+      locate(text) {
+        const index = text.toLowerCase().indexOf(needle)
+        return index < 0 ? null : { index, length: needle.length }
+      },
+    }
+  }
+  const tokens = spaceTokens(query).map(token => token.toLowerCase())
+  return {
+    locate(text) {
+      const haystack = text.toLowerCase()
+      let best = null
+      for (const token of tokens) {
+        const index = haystack.indexOf(token)
+        if (index < 0) return null
+        if (best === null || index < best.index) best = { index, length: token.length }
+      }
+      return best
+    },
+  }
 }
 
 /** JSON response helper. */
@@ -97,19 +173,18 @@ function messageText(event) {
  * @returns the row, or null when the decoded text does not carry the literal
  *   (the JSON encoding can separate characters ripgrep matched).
  */
-export function buildRow(event, sessionId, literal, caseSensitive) {
+export function buildRow(event, sessionId, matcher) {
   const text = messageText(event)
   if (text === '') return null
-  const haystack = caseSensitive ? text : text.toLowerCase()
-  const needle = caseSensitive ? literal : literal.toLowerCase()
-  const at = haystack.indexOf(needle)
-  if (at < 0) return null
-  const end = at + literal.length
+  const found = matcher.locate(text)
+  if (found === null) return null
+  const start = found.index
+  const end = start + found.length
   return {
     id: sessionId,
     time: typeof event.time === 'number' ? event.time : 0,
-    before: collapse(text.slice(Math.max(0, at - CONTEXT_BEFORE_CHARS), at)),
-    match: text.slice(at, end),
+    before: collapse(text.slice(Math.max(0, start - CONTEXT_BEFORE_CHARS), start)),
+    match: collapse(text.slice(start, end)),
     after: collapse(text.slice(end, end + CONTEXT_AFTER_CHARS)),
   }
 }
@@ -178,13 +253,12 @@ function insertRow(rows, row) {
  * @param signal - aborts the read and kills the child process.
  * @returns `{ total, rows }` where total counts every matching message.
  */
-export function runSearch(paths, idsByPath, query, signal) {
+export function runSearch(paths, idsByPath, query, mode, signal) {
   return new Promise((resolve, reject) => {
-    const literal = query.trim()
-    const caseSensitive = /\p{Lu}/u.test(literal)
+    const matcher = compileMatcher(query, mode)
     const child = spawn(
       'rg',
-      ['--no-config', '-z', '--no-messages', '--json', '-e', buildPattern(literal), ...paths],
+      ['--no-config', '-z', '--no-messages', '--json', '-i', '-e', buildPattern(query, mode), ...paths],
       { stdio: ['ignore', 'pipe', 'pipe'] },
     )
     const rows = []
@@ -235,9 +309,10 @@ export function runSearch(paths, idsByPath, query, signal) {
       // Only text the human typed: DSH also stores injected context (skill
       // bodies, AGENTS.md, time context, agent messages) as user messages.
       if (event?.data?.source?.kind !== 'user') return
+      const row = buildRow(event, sessionId, matcher)
+      if (row === null) return
       total += 1
-      const row = buildRow(event, sessionId, literal, caseSensitive)
-      if (row !== null) insertRow(rows, row)
+      insertRow(rows, row)
     }
 
     child.stdout.setEncoding('utf8')
@@ -329,9 +404,20 @@ export function apply(ctx) {
         return
       }
       const query = body?.query
+      const mode = body?.mode === undefined ? 'space' : body.mode
       const sessions = body?.sessions
-      if (typeof query !== 'string' || Array.from(query.trim()).length < 2 || Array.from(query).length > MAX_QUERY_CODE_POINTS) {
-        sendJson(res, 400, { code: 'bad-request', message: 'query must be a literal of 2 to 200 characters' })
+      if (typeof query !== 'string' || Array.from(query.trim()).length < MIN_QUERY_CODE_POINTS || Array.from(query).length > MAX_QUERY_CODE_POINTS) {
+        sendJson(res, 400, { code: 'bad-request', message: 'query must be 2 to 200 characters' })
+        return
+      }
+      if (!MODES.includes(mode)) {
+        sendJson(res, 400, { code: 'bad-request', message: 'mode must be space, literal, or regex' })
+        return
+      }
+      try {
+        compileMatcher(query, mode)
+      } catch {
+        sendJson(res, 400, { code: 'bad-regex', message: 'the regular expression is invalid' })
         return
       }
       if (!Array.isArray(sessions) || sessions.length > MAX_SESSIONS || sessions.some(id => typeof id !== 'string')) {
@@ -354,7 +440,7 @@ export function apply(ctx) {
       res.on('close', onClose)
       let found
       try {
-        found = await runSearch(targets.map(target => target.path), idsByPath, query, controller.signal)
+        found = await runSearch(targets.map(target => target.path), idsByPath, query, mode, controller.signal)
       } catch (error) {
         res.off('close', onClose)
         if (controller.signal.aborted) return

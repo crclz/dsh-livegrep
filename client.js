@@ -34,6 +34,10 @@ window.__ModuleLoader__.load({
       'grep.searching': 'Searching…',
       'grep.empty': 'No user message matches',
       'grep.error': 'Search failed',
+      'mode.space': 'Words',
+      'mode.literal': 'Literal',
+      'mode.regex': 'Regex',
+      'grep.badRegex': 'Invalid regular expression',
       'preview.loading': 'Loading…',
       'preview.error': 'Could not read',
       'preview.empty': 'No user messages',
@@ -59,6 +63,10 @@ window.__ModuleLoader__.load({
       'grep.searching': '搜索中…',
       'grep.empty': '没有用户消息匹配',
       'grep.error': '搜索失败',
+      'mode.space': '空格',
+      'mode.literal': '字面',
+      'mode.regex': '正则',
+      'grep.badRegex': '正则无效',
       'preview.loading': '加载中…',
       'preview.error': '读取失败',
       'preview.empty': '没有用户消息',
@@ -455,13 +463,19 @@ window.__ModuleLoader__.load({
 .dsh-livegrep-panel-grep { width: min(1100px, 96vw); height: 100%; max-height: none; }
 .dsh-livegrep-split { display: flex; flex: 1; min-height: 0; }
 .dsh-livegrep-grep-list { flex: 1 1 70%; min-width: 0; overflow: auto; margin: 0; padding: 2px 0; list-style: none; }
-.dsh-livegrep-grep-preview { flex: 0 0 30%; min-width: 0; overflow: auto; padding: 8px 12px; border-left: 1px solid var(--dsw-alias-border-l1); font-size: 12px; line-height: 18px; white-space: pre-wrap; word-break: break-word; color: var(--dsw-alias-label-primary); }
-.dsh-livegrep-grep-row { display: flex; align-items: center; gap: 12px; width: 100%; height: 18px; padding: 0 10px; border: 0; background: transparent; color: var(--dsw-alias-label-primary); font: inherit; font-size: 12px; line-height: 18px; text-align: left; white-space: nowrap; cursor: pointer; }
+.dsh-livegrep-grep-preview { flex: 0 0 30%; min-width: 0; overflow: auto; padding: 8px 12px; border-left: 1px solid var(--dsw-alias-border-l1); font-size: 13px; line-height: 19.5px; white-space: pre-wrap; word-break: break-word; color: var(--dsw-alias-label-primary); }
+.dsh-livegrep-grep-row { display: flex; align-items: center; gap: 12px; width: 100%; height: 27px; padding: 0 10px; border: 0; background: transparent; color: var(--dsw-alias-label-primary); font: inherit; font-size: 13px; line-height: 27px; text-align: left; white-space: nowrap; cursor: pointer; }
 .dsh-livegrep-grep-row:hover, .dsh-livegrep-grep-row:focus-visible, .dsh-livegrep-grep-row-active { background: var(--dsw-alias-bg-layer-2); outline: none; }
 .dsh-livegrep-grep-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.dsh-livegrep-grep-meta { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--dsw-alias-label-secondary); font-size: 11px; }
-.dsh-livegrep-grep-time { flex: none; color: var(--dsw-alias-label-secondary); font-size: 11px; }
-.dsh-livegrep-total { padding: 6px 10px; color: var(--dsw-alias-label-secondary); font-size: 11px; }
+.dsh-livegrep-grep-meta { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--dsw-alias-label-secondary); font-size: 12px; }
+.dsh-livegrep-grep-time { flex: none; color: var(--dsw-alias-label-secondary); font-size: 12px; }
+.dsh-livegrep-total { padding: 6px 10px; color: var(--dsw-alias-label-secondary); font-size: 12px; }
+.dsh-livegrep-searchbar { display: flex; align-items: center; border-bottom: 1px solid var(--dsw-alias-border-l1); }
+.dsh-livegrep-searchbar .dsh-livegrep-input { border-bottom: 0; flex: 1; min-width: 0; }
+.dsh-livegrep-modes { display: flex; align-items: center; gap: 2px; padding: 0 8px 0 10px; }
+.dsh-livegrep-mode { height: 22px; padding: 0 8px; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--dsw-alias-label-secondary); font: inherit; font-size: 12px; cursor: pointer; }
+.dsh-livegrep-mode:hover { background: var(--dsw-alias-bg-layer-2); }
+.dsh-livegrep-mode-active { color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-layer-2); border-color: var(--dsw-alias-border-l1); }
 .dsh-livegrep-panel-wide { width: min(1100px, 96vw); height: calc(50vh - 12px); max-height: none; }
 .dsh-livegrep-title-list { flex: 1 1 60%; min-width: 0; overflow: auto; margin: 0; padding: 2px 0; list-style: none; }
 .dsh-livegrep-title-row { display: flex; align-items: center; gap: 12px; width: 100%; height: 40.5px; padding: 0 14px; border: 0; background: transparent; color: var(--dsw-alias-label-primary); font: inherit; font-size: 15px; line-height: 40.5px; text-align: left; white-space: nowrap; cursor: pointer; }
@@ -742,6 +756,7 @@ window.__ModuleLoader__.load({
       const workspaces = useWorkspaces(state => state.items);
       const archivedSessionIds = useWorkspaces(state => state.archivedSessionIds);
       const [query, setQuery] = React.useState('');
+      const [mode, setMode] = React.useState('space');
       const [found, setFound] = React.useState({ total: 0, rows: [] });
       const [phase, setPhase] = React.useState('idle');
       const [selected, setSelected] = React.useState(0);
@@ -755,6 +770,7 @@ window.__ModuleLoader__.load({
       React.useEffect(() => {
         if (!isOpen) return;
         setQuery('');
+        setMode('space');
         setFound({ total: 0, rows: [] });
         setPhase('idle');
         setSelected(0);
@@ -786,11 +802,15 @@ window.__ModuleLoader__.load({
             const response = await fetch(grepUrl(), {
               method: 'POST',
               headers: { 'content-type': 'application/json' },
-              body: JSON.stringify({ query: literal, sessions }),
+              body: JSON.stringify({ query, mode, sessions }),
               signal: controller.signal,
             });
-            if (!response.ok) throw new Error(`HTTP ${response.status}`);
             const payload = await response.json();
+            if (!response.ok) {
+              setPhase(payload?.code === 'bad-regex' ? 'bad-regex' : 'error');
+              setFound({ total: 0, rows: [] });
+              return;
+            }
             setFound({
               total: typeof payload.total === 'number' ? payload.total : 0,
               rows: Array.isArray(payload.rows) ? payload.rows : [],
@@ -807,7 +827,7 @@ window.__ModuleLoader__.load({
           clearTimeout(timer);
           controller.abort();
         };
-      }, [isOpen, literal, enough]);
+      }, [isOpen, query, mode, enough]);
 
       const active = found.rows.length === 0 ? -1 : Math.min(selected, found.rows.length - 1);
 
@@ -840,6 +860,7 @@ window.__ModuleLoader__.load({
       let body;
       if (!enough) body = h('div', { className: 'dsh-livegrep-note' }, t('grep.minLength'));
       else if (phase === 'searching') body = h('div', { className: 'dsh-livegrep-note' }, t('grep.searching'));
+      else if (phase === 'bad-regex') body = h('div', { className: 'dsh-livegrep-note' }, t('grep.badRegex'));
       else if (phase === 'error') body = h('div', { className: 'dsh-livegrep-note' }, t('grep.error'));
       else if (found.total === 0) body = h('div', { className: 'dsh-livegrep-note' }, t('grep.empty'));
       else {
@@ -889,24 +910,33 @@ window.__ModuleLoader__.load({
             'aria-modal': 'true',
             'aria-label': t('grep.title'),
           },
-          h('input', {
-            ref: inputRef,
-            className: 'dsh-livegrep-input',
-            type: 'text',
-            value: query,
-            placeholder: t('grep.placeholder'),
-            'aria-label': t('grep.title'),
-            onChange: (event) => { setQuery(event.target.value); },
-            onKeyDown: (event) => {
-              if (event.key === 'ArrowDown') {
-                event.preventDefault();
-                setSelected(current => Math.min(current + 1, Math.max(found.rows.length - 1, 0)));
-              } else if (event.key === 'ArrowUp') {
-                event.preventDefault();
-                setSelected(current => Math.max(current - 1, 0));
-              }
-            },
-          }),
+          h('div', { className: 'dsh-livegrep-searchbar' },
+            h('div', { className: 'dsh-livegrep-modes' }, ['space', 'literal', 'regex'].map(value => h('button', {
+              key: value,
+              type: 'button',
+              className: value === mode
+                ? 'dsh-livegrep-mode dsh-livegrep-mode-active'
+                : 'dsh-livegrep-mode',
+              onClick: () => { setMode(value); },
+            }, t('mode.' + value)))),
+            h('input', {
+              ref: inputRef,
+              className: 'dsh-livegrep-input',
+              type: 'text',
+              value: query,
+              placeholder: t('grep.placeholder'),
+              'aria-label': t('grep.title'),
+              onChange: (event) => { setQuery(event.target.value); },
+              onKeyDown: (event) => {
+                if (event.key === 'ArrowDown') {
+                  event.preventDefault();
+                  setSelected(current => Math.min(current + 1, Math.max(found.rows.length - 1, 0)));
+                } else if (event.key === 'ArrowUp') {
+                  event.preventDefault();
+                  setSelected(current => Math.max(current - 1, 0));
+                }
+              },
+            })),
           body)));
     }
 
