@@ -567,8 +567,13 @@ window.__ModuleLoader__.load({
     const ACTIVITY_GAP_MS = 30 * 60 * 1000
     /** A lone message still gets this much width so it stays visible. */
     const ACTIVITY_MIN_SPAN_MS = 60 * 1000
-    /** Three equal rail thirds: up to 24 hours, up to 3 days, up to 7 days. */
-    const ACTIVITY_ZONES = [24 * 60 * 60 * 1000, 3 * 24 * 60 * 60 * 1000, 7 * 24 * 60 * 60 * 1000]
+    /** Four equal rail quarters: up to 8h, 24h, 3 days, and 7 days. */
+    const ACTIVITY_ZONES = [
+      8 * 60 * 60 * 1000,
+      24 * 60 * 60 * 1000,
+      3 * 24 * 60 * 60 * 1000,
+      7 * 24 * 60 * 60 * 1000,
+    ]
 
     function TitleSearchDialog({ t, useSessions, useWorkspaces, onOpenSession }) {
       const isOpen = useOpen(titleStore);
@@ -749,10 +754,10 @@ window.__ModuleLoader__.load({
               className: 'dsh-livegrep-activity-bar',
               style: { left: `${segment.left}%`, width: `${segment.width}%` },
             })),
-            [1, 2].map(step => h('span', {
-              key: `tick-${step}`,
+            ACTIVITY_ZONES.slice(0, -1).map((_, index) => h('span', {
+              key: `tick-${index}`,
               className: 'dsh-livegrep-activity-tick',
-              style: { left: `${(step / 3) * 100}%` },
+              style: { left: `${((index + 1) / ACTIVITY_ZONES.length) * 100}%` },
             })))))));
 
       return h(React.Fragment, null,
