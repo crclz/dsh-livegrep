@@ -488,9 +488,8 @@ window.__ModuleLoader__.load({
 .dsh-livegrep-panel-wide { width: min(550px, 92vw); height: calc(50vh - 12px); max-height: none; }
 .dsh-livegrep-title-list { flex: 1 1 auto; min-width: 0; overflow: auto; margin: 0; padding: 2px 0; list-style: none; }
 .dsh-livegrep-title-row { display: flex; flex-direction: column; justify-content: center; gap: 1px; width: 100%; padding: 5px 14px; border: 0; background: transparent; color: var(--dsw-alias-label-primary); font: inherit; text-align: left; cursor: pointer; }
-.dsh-livegrep-activity { position: relative; display: block; width: 100%; height: 5px; margin-top: 4px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 2px; overflow: hidden; }
-.dsh-livegrep-activity-bar { position: absolute; top: 0; bottom: 0; min-width: 2px; background: var(--dsw-alias-state-success-primary); opacity: 0.9; }
-.dsh-livegrep-title-row-active .dsh-livegrep-activity-bar { opacity: 1; }
+.dsh-livegrep-activity { position: relative; display: block; width: 100%; height: 6px; margin-top: 4px; border-radius: 2px; background: var(--dsw-alias-bg-layer-2); box-shadow: inset 0 0 0 1px var(--dsw-alias-border-l2); overflow: hidden; }
+.dsh-livegrep-activity-bar { position: absolute; top: 0; bottom: 0; min-width: 5px; background: var(--dsw-alias-state-success-primary); }
 .dsh-livegrep-title-main { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; line-height: 20px; }
 .dsh-livegrep-title-meta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 16px; }
 .dsh-livegrep-title-row:hover, .dsh-livegrep-title-row:focus-visible, .dsh-livegrep-title-row-active { background: var(--dsw-alias-bg-layer-2); outline: none; }
@@ -564,7 +563,7 @@ window.__ModuleLoader__.load({
     /** Activity rail spans this window, ending now. */
     const ACTIVITY_WINDOW_MS = 7 * 24 * 60 * 60 * 1000
     /** Messages closer than this merge into one stripe. */
-    const ACTIVITY_GAP_MS = 10 * 60 * 1000
+    const ACTIVITY_GAP_MS = 30 * 60 * 1000
     /** A lone message still gets this much width so it stays visible. */
     const ACTIVITY_MIN_SPAN_MS = 60 * 1000
 
