@@ -496,6 +496,9 @@ window.__ModuleLoader__.load({
 .dsh-livegrep-preview { flex: 0 0 96px; min-width: 0; overflow: auto; padding: 6px 10px; border-left: 1px solid var(--dsw-alias-border-l1); font-size: 14px; line-height: 21px; text-align: right; color: var(--dsw-alias-label-secondary); }
 .dsh-livegrep-title-list { flex: 1 1 auto; min-width: 0; overflow: auto; margin: 0; padding: 2px 0; list-style: none; }
 .dsh-livegrep-title-row { display: flex; flex-direction: column; justify-content: center; gap: 1px; width: 100%; padding: 5px 14px; border: 0; background: transparent; color: var(--dsw-alias-label-primary); font: inherit; text-align: left; cursor: pointer; }
+.dsh-livegrep-activity { position: relative; display: block; width: 100%; height: 5px; margin-top: 4px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 2px; overflow: hidden; }
+.dsh-livegrep-activity-bar { position: absolute; top: 0; bottom: 0; min-width: 2px; background: var(--dsw-alias-state-success-primary); opacity: 0.9; }
+.dsh-livegrep-title-row-active .dsh-livegrep-activity-bar { opacity: 1; }
 .dsh-livegrep-title-main { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; line-height: 20px; }
 .dsh-livegrep-title-meta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 16px; }
 .dsh-livegrep-title-row:hover, .dsh-livegrep-title-row:focus-visible, .dsh-livegrep-title-row-active { background: var(--dsw-alias-bg-layer-2); outline: none; }
@@ -572,6 +575,13 @@ window.__ModuleLoader__.load({
     /** Preview clips each message to this many code points. */
     const PREVIEW_CHARS = 100
 
+    /** Activity rail spans this window, ending now. */
+    const ACTIVITY_WINDOW_MS = 7 * 24 * 60 * 60 * 1000
+    /** Messages closer than this merge into one stripe. */
+    const ACTIVITY_GAP_MS = 10 * 60 * 1000
+    /** A lone message still gets this much width so it stays visible. */
+    const ACTIVITY_MIN_SPAN_MS = 60 * 1000
+
     /** First `chars` code points, with an ellipsis when trimmed. */
     function truncate(value, chars) {
       const points = Array.from(value);
@@ -586,10 +596,13 @@ window.__ModuleLoader__.load({
       const [query, setQuery] = React.useState('');
       const [selected, setSelected] = React.useState(0);
       const [preview, setPreview] = React.useState({ phase: 'idle', messages: [] });
+      const [activity, setActivity] = React.useState(() => new Map());
       const inputRef = React.useRef(null);
       const listRef = React.useRef(null);
       const loadRef = React.useRef(loadRecent);
       loadRef.current = loadRecent;
+      const latest = React.useRef({ list, archivedSessionIds });
+      latest.current = { list, archivedSessionIds };
 
       React.useEffect(() => {
         if (!isOpen) return;
@@ -603,6 +616,27 @@ window.__ModuleLoader__.load({
       }, [isOpen]);
 
       useModalChrome(titleStore, isOpen);
+
+      React.useEffect(() => {
+        if (!isOpen) return undefined;
+        setActivity(new Map());
+        const controller = new AbortController();
+        const snapshot = latest.current;
+        const sessions = candidateIds(snapshot.list, snapshot.archivedSessionIds);
+        fetch(new URL('livegrep/activity', document.baseURI).toString(), {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ sessions }),
+          signal: controller.signal,
+        })
+          .then(response => (response.ok ? response.json() : { activity: {} }))
+          .then((payload) => {
+            if (controller.signal.aborted) return;
+            setActivity(new Map(Object.entries(payload?.activity ?? {})));
+          })
+          .catch(() => {});
+        return () => { controller.abort(); };
+      }, [isOpen]);
 
       const labels = workspaceLabels(workspaces);
       const terms = parseQuery(query);
@@ -685,6 +719,32 @@ window.__ModuleLoader__.load({
         onOpenSession(id);
       };
 
+      /** Merge message times into stripes projected on the seven-day rail. */
+      const activitySegments = (sessionId) => {
+        const times = activity.get(sessionId);
+        if (times === undefined) return [];
+        const windowStart = now - ACTIVITY_WINDOW_MS;
+        const merged = [];
+        let current = null;
+        for (const time of times) {
+          if (time < windowStart || time > now) continue;
+          if (current !== null && time - current.end < ACTIVITY_GAP_MS) {
+            current.end = time;
+            continue;
+          }
+          current = { start: time, end: time };
+          merged.push(current);
+        }
+        // The rail reads left = now, right = seven days ago.
+        return merged.map((segment) => {
+          const left = ((now - segment.end) / ACTIVITY_WINDOW_MS) * 100;
+          const span = Math.max(segment.end - segment.start, ACTIVITY_MIN_SPAN_MS);
+          const width = Math.max((span / ACTIVITY_WINDOW_MS) * 100, 0.35);
+          const clampedLeft = Math.max(0, Math.min(left, 99.6));
+          return { left: clampedLeft, width: Math.min(width, 100 - clampedLeft) };
+        });
+      };
+
       let previewBody;
       if (preview.phase === 'loading') previewBody = h('div', { className: 'dsh-livegrep-preview-note' }, t('preview.loading'));
       else if (preview.phase === 'error') previewBody = h('div', { className: 'dsh-livegrep-preview-note' }, t('preview.error'));
@@ -721,7 +781,13 @@ window.__ModuleLoader__.load({
             h('span', { className: 'dsh-livegrep-title-meta' },
               row.workspaceChars.length === 0 ? null : highlighted(row.workspaceChars, row.workspaceHits),
               row.workspaceChars.length === 0 ? '' : ' - ',
-              timeLabel(row.time, now, t)))))),
+              timeLabel(row.time, now, t)),
+            h('span', { className: 'dsh-livegrep-activity' },
+              activitySegments(row.id).map((segment, index) => h('span', {
+                key: index,
+                className: 'dsh-livegrep-activity-bar',
+                style: { left: `${segment.left}%`, width: `${segment.width}%` },
+              }))))))),
           h('div', { className: 'dsh-livegrep-preview' }, previewBody));
 
       return h(React.Fragment, null,
