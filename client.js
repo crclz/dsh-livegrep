@@ -40,9 +40,6 @@ window.__ModuleLoader__.load({
       'mode.literal': 'Literal',
       'mode.regex': 'Regex',
       'grep.badRegex': 'Invalid regular expression',
-      'preview.loading': 'Loading…',
-      'preview.error': 'Could not read',
-      'preview.empty': 'No user messages',
       'grep.total': '{n} matches',
       'grep.totalCapped': '{n} matches, showing the latest {m}',
     };
@@ -71,9 +68,6 @@ window.__ModuleLoader__.load({
       'mode.literal': '字面',
       'mode.regex': '正则',
       'grep.badRegex': '正则无效',
-      'preview.loading': '加载中…',
-      'preview.error': '读取失败',
-      'preview.empty': '没有用户消息',
       'grep.total': '共 {n} 条',
       'grep.totalCapped': '共 {n} 条，显示最近 {m} 条',
     };
@@ -472,7 +466,6 @@ window.__ModuleLoader__.load({
 .dsh-livegrep-body { display: flex; flex: 1; flex-direction: column; gap: 2px; min-width: 0; }
 .dsh-livegrep-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
 .dsh-livegrep-workspace { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dsw-alias-label-secondary); font-size: 12px; }
-.dsh-livegrep-time { flex: none; color: var(--dsw-alias-label-secondary); font-size: 12px; }
 .dsh-livegrep-hit { color: var(--dsw-alias-brand-primary); font-weight: 600; }
 .dsh-livegrep-note { padding: 20px 16px; color: var(--dsw-alias-label-secondary); font-size: 13px; }
 .dsh-livegrep-backdrop-fill { padding: 12px 16px; }
@@ -492,8 +485,7 @@ window.__ModuleLoader__.load({
 .dsh-livegrep-mode { height: 22px; padding: 0 8px; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--dsw-alias-label-secondary); font: inherit; font-size: 12px; cursor: pointer; }
 .dsh-livegrep-mode:hover { background: var(--dsw-alias-bg-layer-2); }
 .dsh-livegrep-mode-active { color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-layer-2); border-color: var(--dsw-alias-border-l1); }
-.dsh-livegrep-panel-wide { width: min(1100px, 96vw); height: calc(50vh - 12px); max-height: none; }
-.dsh-livegrep-preview { flex: 0 0 96px; min-width: 0; overflow: auto; padding: 6px 10px; border-left: 1px solid var(--dsw-alias-border-l1); font-size: 14px; line-height: 21px; text-align: right; color: var(--dsw-alias-label-secondary); }
+.dsh-livegrep-panel-wide { width: min(550px, 92vw); height: calc(50vh - 12px); max-height: none; }
 .dsh-livegrep-title-list { flex: 1 1 auto; min-width: 0; overflow: auto; margin: 0; padding: 2px 0; list-style: none; }
 .dsh-livegrep-title-row { display: flex; flex-direction: column; justify-content: center; gap: 1px; width: 100%; padding: 5px 14px; border: 0; background: transparent; color: var(--dsw-alias-label-primary); font: inherit; text-align: left; cursor: pointer; }
 .dsh-livegrep-activity { position: relative; display: block; width: 100%; height: 5px; margin-top: 4px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 2px; overflow: hidden; }
@@ -503,9 +495,6 @@ window.__ModuleLoader__.load({
 .dsh-livegrep-title-meta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 16px; }
 .dsh-livegrep-title-row:hover, .dsh-livegrep-title-row:focus-visible, .dsh-livegrep-title-row-active { background: var(--dsw-alias-bg-layer-2); outline: none; }
 
-.dsh-livegrep-preview-note { color: var(--dsw-alias-label-secondary); font-size: 14px; line-height: 21px; }
-.dsh-livegrep-preview-item { padding: 4px 0; }
-.dsh-livegrep-preview-item + .dsh-livegrep-preview-item { border-top: 1px solid var(--dsw-alias-border-l1); }
 `;
 
     /** Plain magnifier, used by the title search. */
@@ -572,9 +561,6 @@ window.__ModuleLoader__.load({
     // Title search modal.
     // ---------------------------------------------------------------------
 
-    /** Preview clips each message to this many code points. */
-    const PREVIEW_CHARS = 100
-
     /** Activity rail spans this window, ending now. */
     const ACTIVITY_WINDOW_MS = 7 * 24 * 60 * 60 * 1000
     /** Messages closer than this merge into one stripe. */
@@ -582,25 +568,16 @@ window.__ModuleLoader__.load({
     /** A lone message still gets this much width so it stays visible. */
     const ACTIVITY_MIN_SPAN_MS = 60 * 1000
 
-    /** First `chars` code points, with an ellipsis when trimmed. */
-    function truncate(value, chars) {
-      const points = Array.from(value);
-      return points.length <= chars ? value : points.slice(0, chars).join('') + '…';
-    }
-
-    function TitleSearchDialog({ t, useSessions, useWorkspaces, onOpenSession, loadRecent }) {
+    function TitleSearchDialog({ t, useSessions, useWorkspaces, onOpenSession }) {
       const isOpen = useOpen(titleStore);
       const list = useSessions(state => state);
       const workspaces = useWorkspaces(state => state.items);
       const archivedSessionIds = useWorkspaces(state => state.archivedSessionIds);
       const [query, setQuery] = React.useState('');
       const [selected, setSelected] = React.useState(0);
-      const [preview, setPreview] = React.useState({ phase: 'idle', messages: [] });
       const [activity, setActivity] = React.useState(() => new Map());
       const inputRef = React.useRef(null);
       const listRef = React.useRef(null);
-      const loadRef = React.useRef(loadRecent);
-      loadRef.current = loadRecent;
       const latest = React.useRef({ list, archivedSessionIds });
       latest.current = { list, archivedSessionIds };
 
@@ -686,26 +663,6 @@ window.__ModuleLoader__.load({
       const activeId = active >= 0 ? rows[active].id : undefined;
 
       React.useEffect(() => {
-        if (!isOpen || activeId === undefined) {
-          setPreview({ phase: 'idle', messages: [] });
-          return undefined;
-        }
-        const controller = new AbortController();
-        setPreview({ phase: 'loading', messages: [] });
-        Promise.resolve()
-          .then(() => loadRef.current(activeId, controller.signal))
-          .then((messages) => {
-            if (controller.signal.aborted) return;
-            setPreview({ phase: 'done', messages: Array.isArray(messages) ? messages : [] });
-          })
-          .catch(() => {
-            if (controller.signal.aborted) return;
-            setPreview({ phase: 'error', messages: [] });
-          });
-        return () => { controller.abort(); };
-      }, [isOpen, activeId]);
-
-      React.useEffect(() => {
         const node = listRef.current;
         if (node === null || active < 0) return;
         const child = node.children[active];
@@ -745,50 +702,33 @@ window.__ModuleLoader__.load({
         });
       };
 
-      let previewBody;
-      if (preview.phase === 'loading') previewBody = h('div', { className: 'dsh-livegrep-preview-note' }, t('preview.loading'));
-      else if (preview.phase === 'error') previewBody = h('div', { className: 'dsh-livegrep-preview-note' }, t('preview.error'));
-      else if (preview.messages.length === 0) previewBody = h('div', { className: 'dsh-livegrep-preview-note' }, t('preview.empty'));
-      else {
-        const previewNow = Date.now();
-        previewBody = preview.messages.map((message, index) => {
-          const time = typeof message === 'object' && message !== null && typeof message.time === 'number'
-            ? message.time
-            : 0;
-          return h('div', { key: index, className: 'dsh-livegrep-preview-item' },
-            time === 0 ? '' : timeLabel(time, previewNow, t));
-        });
-      }
-
       const body = rows.length === 0
         ? h('div', { className: 'dsh-livegrep-note' }, t('dialog.empty'))
-        : h('div', { className: 'dsh-livegrep-split' },
-          h('ul', { className: 'dsh-livegrep-title-list', ref: listRef }, rows.map((row, index) => h('li', { key: row.id },
-            h('button', {
-              type: 'button',
-              className: index === active
-                ? 'dsh-livegrep-title-row dsh-livegrep-title-row-active'
-                : 'dsh-livegrep-title-row',
-              onClick: () => {
-                if (index === active) open(row.id);
-                else setSelected(index);
-              },
+        : h('ul', { className: 'dsh-livegrep-title-list', ref: listRef }, rows.map((row, index) => h('li', { key: row.id },
+          h('button', {
+            type: 'button',
+            className: index === active
+              ? 'dsh-livegrep-title-row dsh-livegrep-title-row-active'
+              : 'dsh-livegrep-title-row',
+            onClick: () => {
+              if (index === active) open(row.id);
+              else setSelected(index);
             },
-            h('span', { className: 'dsh-livegrep-title-main' },
-              row.fallbackTitle
-                ? row.display
-                : highlighted(row.titleChars, row.titleHits)),
-            h('span', { className: 'dsh-livegrep-title-meta' },
-              row.workspaceChars.length === 0 ? null : highlighted(row.workspaceChars, row.workspaceHits),
-              row.workspaceChars.length === 0 ? '' : ' - ',
-              timeLabel(row.time, now, t)),
-            h('span', { className: 'dsh-livegrep-activity' },
-              activitySegments(row.id).map((segment, index) => h('span', {
-                key: index,
-                className: 'dsh-livegrep-activity-bar',
-                style: { left: `${segment.left}%`, width: `${segment.width}%` },
-              }))))))),
-          h('div', { className: 'dsh-livegrep-preview' }, previewBody));
+          },
+          h('span', { className: 'dsh-livegrep-title-main' },
+            row.fallbackTitle
+              ? row.display
+              : highlighted(row.titleChars, row.titleHits)),
+          h('span', { className: 'dsh-livegrep-title-meta' },
+            row.workspaceChars.length === 0 ? null : highlighted(row.workspaceChars, row.workspaceHits),
+            row.workspaceChars.length === 0 ? '' : ' - ',
+            timeLabel(row.time, now, t)),
+          h('span', { className: 'dsh-livegrep-activity' },
+            activitySegments(row.id).map((segment, segmentIndex) => h('span', {
+              key: segmentIndex,
+              className: 'dsh-livegrep-activity-bar',
+              style: { left: `${segment.left}%`, width: `${segment.width}%` },
+            })))))));
 
       return h(React.Fragment, null,
         h('style', null, CSS),
@@ -1127,19 +1067,6 @@ window.__ModuleLoader__.load({
           }), 'dsh-livegrep: title shortcut');
         }
 
-        /** Newest user messages of one Session, newest first, via the Host route. */
-        const loadRecent = async (sessionId, signal) => {
-          const response = await fetch(new URL('livegrep/recent', document.baseURI).toString(), {
-            method: 'POST',
-            headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ session: sessionId }),
-            signal,
-          });
-          if (!response.ok) throw new Error(`HTTP ${response.status}`);
-          const payload = await response.json();
-          return Array.isArray(payload.messages) ? payload.messages : [];
-        };
-
         ctx.slots.inject('sidebar.footer.action', () => ctx.slots.register({
           name: 'sidebar.footer.action',
           id: 'livegrep',
@@ -1169,7 +1096,7 @@ window.__ModuleLoader__.load({
           id: 'livegrep',
           order: 10,
           locale: NS,
-          inject: () => ({ onOpenSession: openSession, loadRecent }),
+          inject: () => ({ onOpenSession: openSession }),
         }, TitleSearchDialog));
 
         ctx.slots.inject('shell.overlay', () => ctx.slots.register({

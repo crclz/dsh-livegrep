@@ -21,18 +21,10 @@ export const inject = ['webServer', 'connection', 'sessionPersistence']
 
 /** Exact path the Client posts searches to. */
 export const SEARCH_PATH = '/livegrep/search'
-/** Exact path the Client posts preview requests to. */
-export const RECENT_PATH = '/livegrep/recent'
 /** Exact path the Client posts activity requests to. */
 export const ACTIVITY_PATH = '/livegrep/activity'
 /** Activity rail covers this window, ending at the request time. */
 const ACTIVITY_WINDOW_MS = 7 * 24 * 60 * 60 * 1000
-/** Preview shows this many of the newest human messages. */
-const PREVIEW_MESSAGES = 5
-/** Preview clips each message to this many code points. */
-const PREVIEW_CHARS = 100
-/** Events read from the log tail before widening the window. */
-const TAIL_EVENTS = 300
 
 /** Rows kept (and rendered) at most; the response still reports the full count. */
 export const MAX_ROWS = 50
@@ -190,56 +182,6 @@ export function buildRow(event, sessionId, matcher) {
     before: collapse(text.slice(Math.max(0, start - CONTEXT_BEFORE_CHARS), start)),
     match: collapse(text.slice(start, end)),
     after: collapse(text.slice(end, end + CONTEXT_AFTER_CHARS)),
-  }
-}
-
-/** First `chars` code points, with an ellipsis when trimmed. */
-function clip(value, chars) {
-  const points = Array.from(value)
-  return points.length <= chars ? value : points.slice(0, chars).join('') + '…'
-}
-
-/**
- * Newest human messages of one Session, newest first and clipped for preview.
- * Reads the log tail and widens backwards when the tail holds too few human
- * messages; only `sessionPersistence` is used, never the raw files.
- */
-async function recentMessages(sessionPersistence, sessionId) {
-  let snapshot
-  try {
-    snapshot = await sessionPersistence.stat(sessionId)
-  } catch {
-    return []
-  }
-  if (snapshot === undefined) return []
-  const total = typeof snapshot.eventCount === 'number' ? snapshot.eventCount : undefined
-  let handle
-  try {
-    handle = await sessionPersistence.open(sessionId, 'read')
-  } catch {
-    return []
-  }
-  try {
-    let from = total === undefined ? 0 : Math.max(0, total - TAIL_EVENTS)
-    let collected = []
-    for (let attempt = 0; attempt < 3; attempt++) {
-      const page = total === undefined ? await handle.read() : await handle.read(from, total - from)
-      collected = []
-      for (const event of page.events) {
-        if (event?.type !== 'user/message') continue
-        if (event.data?.source?.kind !== 'user') continue
-        const text = messageText(event)
-        if (text !== '') collected.push({ time: typeof event.time === 'number' ? event.time : 0, text })
-      }
-      if (collected.length >= PREVIEW_MESSAGES || from === 0) break
-      from = Math.max(0, from - TAIL_EVENTS * 2)
-    }
-    return collected.slice(-PREVIEW_MESSAGES).reverse().map(message => ({
-      time: message.time,
-      text: clip(message.text, PREVIEW_CHARS),
-    }))
-  } finally {
-    await handle.close()
   }
 }
 
@@ -550,56 +492,6 @@ export function apply(ctx) {
       sendJson(res, 200, { total: found.total, rows: found.rows, elapsedMs: Date.now() - started })
     },
   }), `livegrep: POST ${SEARCH_PATH}`)
-
-  ctx.effect(() => ctx.webServer.register({
-    kind: 'exact',
-    path: RECENT_PATH,
-    handler: async (req, res) => {
-      if (rejected(req, res)) return
-      if (req.method !== 'POST') {
-        res.statusCode = 405
-        res.setHeader('allow', 'POST')
-        res.end()
-        return
-      }
-      const essence = String(req.headers['content-type']).split(';', 1)[0]?.trim().toLowerCase()
-      if (essence !== 'application/json') {
-        sendJson(res, 415, { code: 'unsupported-media-type', message: 'content-type must be application/json' })
-        return
-      }
-      let text
-      try {
-        text = await readBoundedBody(req)
-      } catch {
-        sendJson(res, 400, { code: 'bad-request', message: 'request body unreadable' })
-        return
-      }
-      if (text === null) {
-        sendJson(res, 413, { code: 'payload-too-large', message: 'request body is too large' })
-        return
-      }
-      let body
-      try {
-        body = JSON.parse(text)
-      } catch {
-        sendJson(res, 400, { code: 'bad-request', message: 'request body must be JSON' })
-        return
-      }
-      const sessionId = body?.session
-      if (typeof sessionId !== 'string' || sessionId === '') {
-        sendJson(res, 400, { code: 'bad-request', message: 'session must be a Session id' })
-        return
-      }
-      let messages
-      try {
-        messages = await recentMessages(ctx.sessionPersistence, sessionId)
-      } catch (error) {
-        sendJson(res, 500, { code: 'read-failed', message: error instanceof Error ? error.message : String(error) })
-        return
-      }
-      sendJson(res, 200, { messages })
-    },
-  }), `livegrep: POST ${RECENT_PATH}`)
 
   ctx.effect(() => ctx.webServer.register({
     kind: 'exact',
