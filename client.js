@@ -608,9 +608,18 @@ window.__ModuleLoader__.load({
       React.useEffect(() => {
         if (!isOpen) return undefined;
         setActivity(new Map());
-        const controller = new AbortController();
         const snapshot = latest.current;
-        const sessions = candidateIds(snapshot.list, snapshot.archivedSessionIds);
+        const cutoff = Date.now() - ACTIVITY_WINDOW_MS;
+        // `updatedAt` is the last session event, so a Session untouched since the
+        // cutoff cannot hold a message inside the window: skipping it is exact.
+        const sessions = candidateIds(snapshot.list, snapshot.archivedSessionIds)
+          .filter((id) => {
+            const summary = snapshot.list.byId[id];
+            return summary !== undefined && summary.updatedAt >= cutoff;
+          });
+        // Nothing changed in a week: no rail to draw and no process to spawn.
+        if (sessions.length === 0) return undefined;
+        const controller = new AbortController();
         fetch(new URL('livegrep/activity', document.baseURI).toString(), {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
