@@ -569,7 +569,7 @@ window.__ModuleLoader__.load({
     /** A lone message still gets this much width so it stays visible. */
     const ACTIVITY_MIN_SPAN_MS = 60 * 1000
     /** Boundary labels drawn after each bar, in the order the zones end. */
-    const ACTIVITY_ZONE_LABELS = ['8', '1', '3', '7']
+    const ACTIVITY_ZONE_LABELS = ['8h', '1d', '3d', '7d']
 
     /** Four equal rail quarters: up to 8h, 24h, 3 days, and 7 days. */
     const ACTIVITY_ZONES = [
