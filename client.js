@@ -401,12 +401,24 @@ window.__ModuleLoader__.load({
 
     const DAY = 86400000;
 
-    /** Hard recency bucket: 0 while young, 1 while a week old, else 2. */
+    /** Hard recency ladder: 5m, 30m, 1h, 6h, 12h, 24h, 3d, 7d, then everything older. */
+    const RECENCY_BUCKETS = [
+      5 * 60000,
+      30 * 60000,
+      3600000,
+      6 * 3600000,
+      12 * 3600000,
+      24 * 3600000,
+      3 * DAY,
+      7 * DAY,
+    ];
+
     function recencyBucket(updatedAt, now) {
       const age = Math.max(0, now - updatedAt);
-      if (age <= 3 * DAY) return 0;
-      if (age <= 7 * DAY) return 1;
-      return 2;
+      for (let index = 0; index < RECENCY_BUCKETS.length; index += 1) {
+        if (age <= RECENCY_BUCKETS[index]) return index;
+      }
+      return RECENCY_BUCKETS.length;
     }
 
     /** The fzf target: "workspace/title", the same text the row displays. */
@@ -480,9 +492,10 @@ window.__ModuleLoader__.load({
 .dsh-livegrep-mode-active { color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-layer-2); border-color: var(--dsw-alias-border-l1); }
 .dsh-livegrep-panel-wide { width: min(1100px, 96vw); height: calc(50vh - 12px); max-height: none; }
 .dsh-livegrep-title-list { flex: 1 1 60%; min-width: 0; overflow: auto; margin: 0; padding: 2px 0; list-style: none; }
-.dsh-livegrep-title-row { display: flex; align-items: center; gap: 12px; width: 100%; height: 40.5px; padding: 0 14px; border: 0; background: transparent; color: var(--dsw-alias-label-primary); font: inherit; font-size: 15px; line-height: 40.5px; text-align: left; white-space: nowrap; cursor: pointer; }
+.dsh-livegrep-title-row { display: flex; flex-direction: column; justify-content: center; gap: 1px; width: 100%; padding: 5px 14px; border: 0; background: transparent; color: var(--dsw-alias-label-primary); font: inherit; text-align: left; cursor: pointer; }
+.dsh-livegrep-title-main { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; line-height: 20px; }
+.dsh-livegrep-title-meta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 16px; }
 .dsh-livegrep-title-row:hover, .dsh-livegrep-title-row:focus-visible, .dsh-livegrep-title-row-active { background: var(--dsw-alias-bg-layer-2); outline: none; }
-.dsh-livegrep-title-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .dsh-livegrep-preview { flex: 0 0 40%; min-width: 0; overflow: auto; padding: 6px 12px; border-left: 1px solid var(--dsw-alias-border-l1); font-size: 14px; line-height: 21px; white-space: pre-wrap; word-break: break-word; }
 .dsh-livegrep-preview-note { color: var(--dsw-alias-label-secondary); font-size: 14px; line-height: 21px; }
 .dsh-livegrep-preview-item { padding: 4px 0; }
@@ -610,14 +623,20 @@ window.__ModuleLoader__.load({
           for (const position of result.positions) hits[position] = true;
         }
         if (!matched) continue;
+        // The row shows the title only; the Workspace moves to the meta line,
+        // while the fzf target stays "workspace/title".
+        const titleStart = target.workspaceChars.length === 0 ? 0 : target.workspaceChars.length + 1;
         rows.push({
           id,
           bucket: recencyBucket(summary.updatedAt, now),
           score,
           length: target.chars.length,
           time: summary.updatedAt,
-          chars: target.chars,
-          hits,
+          workspace,
+          workspaceChars: target.workspaceChars,
+          workspaceHits: hits.slice(0, target.workspaceChars.length),
+          titleChars: target.titleChars,
+          titleHits: hits.slice(titleStart),
           fallbackTitle: title === '',
           display: title === '' ? summary.displayTitle : null,
         });
@@ -688,11 +707,14 @@ window.__ModuleLoader__.load({
                 else setSelected(index);
               },
             },
-            h('span', { className: 'dsh-livegrep-title-text' },
+            h('span', { className: 'dsh-livegrep-title-main' },
               row.fallbackTitle
                 ? row.display
-                : highlighted(row.chars, row.hits)),
-            h('span', { className: 'dsh-livegrep-time' }, timeLabel(row.time, now, t)))))),
+                : highlighted(row.titleChars, row.titleHits)),
+            h('span', { className: 'dsh-livegrep-title-meta' },
+              row.workspaceChars.length === 0 ? null : highlighted(row.workspaceChars, row.workspaceHits),
+              row.workspaceChars.length === 0 ? '' : ' - ',
+              timeLabel(row.time, now, t)))))),
           h('div', { className: 'dsh-livegrep-preview' }, previewBody));
 
       return h(React.Fragment, null,
