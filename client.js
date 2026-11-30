@@ -35,6 +35,7 @@ window.__ModuleLoader__.load({
       'grep.empty': 'No user message matches',
       'grep.error': 'Search failed',
       'grep.errorReason': 'Search failed: {reason}',
+      'shortcut.title': 'Search session titles',
       'mode.space': 'Words',
       'mode.literal': 'Literal',
       'mode.regex': 'Regex',
@@ -65,6 +66,7 @@ window.__ModuleLoader__.load({
       'grep.empty': '没有用户消息匹配',
       'grep.error': '搜索失败',
       'grep.errorReason': '搜索失败：{reason}',
+      'shortcut.title': '搜索会话标题',
       'mode.space': '空格',
       'mode.literal': '字面',
       'mode.regex': '正则',
@@ -1023,7 +1025,7 @@ window.__ModuleLoader__.load({
     }
 
     return {
-      inject: ['slots', 'locale', 'uiWorkspace'],
+      inject: ['slots', 'locale', 'uiWorkspace', 'shortcuts'],
       apply(ctx) {
         const locale = ctx.get('locale');
         if (locale === undefined) return;
@@ -1034,6 +1036,34 @@ window.__ModuleLoader__.load({
           if (workspaceNavigation === undefined) return;
           workspaceNavigation.openSession(sessionId);
         };
+
+        // Cmd/Ctrl+P opens the title search. `regions` omits the terminal so the
+        // shell keeps Ctrl+P, and the binding stays user-editable in Settings.
+        const shortcuts = ctx.get('shortcuts');
+        if (shortcuts !== undefined) {
+          const translate = locale.bind(NS);
+          ctx.effect(() => shortcuts.register({
+            id: 'livegrep.title',
+            label: () => translate('shortcut.title'),
+            aliases: ['livegrep', 'session titles', 'titles'],
+            // The shipped session.search owns primary+K on desktop, and the Web
+            // adapter admits only primary+alt / primary+shift style chords, so
+            // primary+shift+K is the one combination both sides accept.
+            defaults: {
+              'web:macos': { code: 'KeyK', modifiers: ['primary', 'shift'] },
+              'web:windows': { code: 'KeyK', modifiers: ['primary', 'shift'] },
+              // Linux Web admits only the three shipped browser-fixed chords, so
+              // this profile stays unbound instead of failing activation.
+
+              'desktop:macos': { code: 'KeyK', modifiers: ['primary', 'shift'] },
+              'desktop:windows': { code: 'KeyK', modifiers: ['primary', 'shift'] },
+              'desktop:linux': { code: 'KeyK', modifiers: ['primary', 'shift'] },
+            },
+            regions: ['page', 'editable'],
+            modals: [],
+            resolve: () => ({ status: 'handled', run: () => titleStore.set(true) }),
+          }), 'dsh-livegrep: title shortcut');
+        }
 
         /** Newest user messages of one Session, newest first, via the Host route. */
         const loadRecent = async (sessionId, signal) => {
