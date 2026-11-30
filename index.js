@@ -23,6 +23,8 @@ export const inject = ['webServer', 'connection', 'sessionPersistence']
 export const SEARCH_PATH = '/livegrep/search'
 /** Exact path the Client posts activity requests to. */
 export const ACTIVITY_PATH = '/livegrep/activity'
+/** Exact path the Client posts refine requests to. */
+export const REFINE_PATH = '/livegrep/refine'
 /** Activity rail covers this window, ending at the request time. */
 const ACTIVITY_WINDOW_MS = 7 * 24 * 60 * 60 * 1000
 
@@ -36,6 +38,8 @@ export const CONTEXT_AFTER_CHARS = 450
 const MAX_BODY_BYTES = 256 * 1024
 /** One request may name at most this many Sessions. */
 const MAX_SESSIONS = 500
+/** Refine accepts at most this many keywords. */
+const MAX_REFINE_KEYWORDS = 10
 /** Longest accepted query, in code points. */
 const MAX_QUERY_CODE_POINTS = 200
 
@@ -153,6 +157,31 @@ function collapse(value) {
   return value.replace(/\s+/g, ' ')
 }
 
+/** Concatenate the text blocks of one message. */
+function textBlocks(blocks) {
+  if (!Array.isArray(blocks)) return ''
+  const parts = []
+  for (const block of blocks) {
+    if (block?.type === 'text' && typeof block.text === 'string') parts.push(block.text)
+  }
+  return parts.join('\n')
+}
+
+/**
+ * The searchable text of one refined message: a human user message or an
+ * assistant reply. Injected user messages, tool calls, reasoning, system and
+ * developer messages all answer ''.
+ */
+function refineText(event) {
+  if (event?.type === 'user/message') {
+    return event.data?.source?.kind === 'user' ? textBlocks(event.data?.content) : ''
+  }
+  if (event?.type === 'assistant/message') {
+    return event.data?.message?.role === 'assistant' ? textBlocks(event.data.message.content) : ''
+  }
+  return ''
+}
+
 /** Concatenate the text blocks of one user message. */
 function messageText(event) {
   const content = event?.data?.content
@@ -267,6 +296,110 @@ export function runActivity(paths, idsByPath, cutoff, signal) {
       if (code === 1) return finish(resolve, activity)
       if (code !== 0) return finish(reject, new Error(stderr.trim() === '' ? `rg exited ${code}` : stderr.trim()))
       finish(resolve, activity)
+    })
+  })
+}
+
+/**
+ * Refine candidate Sessions by keywords split across their human user messages
+ * and assistant replies: a Session qualifies when every keyword appears
+ * somewhere in it, in any message.
+ * @returns Map from Session id to the ascending times of messages carrying any keyword.
+ */
+export function runRefine(paths, idsByPath, keywords, signal) {
+  return new Promise((resolve, reject) => {
+    const lowered = keywords.map(keyword => keyword.toLowerCase())
+    const alternatives = keywords.map(keyword => escapeRegex(keyword)).join('|')
+    const pattern = `^\\{"type":"(?:user/message|assistant/message)".*(?:${alternatives})`
+    const child = spawn(
+      'rg',
+      ['--no-config', '-z', '--no-messages', '--json', '-i', '-e', pattern, ...paths],
+      { stdio: ['ignore', 'pipe', 'pipe'] },
+    )
+    const state = new Map()
+    let buffer = ''
+    let stderr = ''
+    let settled = false
+    const finish = (operation, value) => {
+      if (settled) return
+      settled = true
+      if (signal !== undefined) signal.removeEventListener('abort', onAbort)
+      operation(value)
+    }
+    const onAbort = () => {
+      child.kill('SIGKILL')
+      finish(reject, new Error('refine aborted'))
+    }
+    if (signal !== undefined) {
+      if (signal.aborted) {
+        child.kill('SIGKILL')
+        finish(reject, new Error('refine aborted'))
+        return
+      }
+      signal.addEventListener('abort', onAbort, { once: true })
+    }
+    const consume = (line) => {
+      if (line === '') return
+      let record
+      try {
+        record = JSON.parse(line)
+      } catch {
+        return
+      }
+      if (record?.type !== 'match') return
+      const path = record.data?.path?.text
+      const raw = record.data?.lines?.text
+      if (typeof path !== 'string' || typeof raw !== 'string') return
+      const sessionId = idsByPath.get(path)
+      if (sessionId === undefined) return
+      let event
+      try {
+        event = JSON.parse(raw)
+      } catch {
+        return
+      }
+      const text = refineText(event)
+      if (text === '') return
+      const haystack = text.toLowerCase()
+      let entry = state.get(sessionId)
+      if (entry === undefined) {
+        entry = { times: [], covered: new Set(), counts: lowered.map(() => 0) }
+        state.set(sessionId, entry)
+      }
+      let hit = false
+      for (let index = 0; index < lowered.length; index += 1) {
+        if (haystack.includes(lowered[index])) {
+          // One message counts once per keyword, however often the word repeats.
+          entry.covered.add(index)
+          entry.counts[index] += 1
+          hit = true
+        }
+      }
+      if (hit) entry.times.push(typeof event.time === 'number' ? event.time : 0)
+    }
+    child.stdout.setEncoding('utf8')
+    child.stdout.on('data', (chunk) => {
+      buffer += chunk
+      let newline = buffer.indexOf('\n')
+      while (newline >= 0) {
+        consume(buffer.slice(0, newline))
+        buffer = buffer.slice(newline + 1)
+        newline = buffer.indexOf('\n')
+      }
+    })
+    child.stderr.setEncoding('utf8')
+    child.stderr.on('data', (chunk) => { stderr += chunk })
+    child.on('error', (error) => { finish(reject, error) })
+    child.on('close', (code) => {
+      consume(buffer.trim())
+      if (code === 1) return finish(resolve, new Map())
+      if (code !== 0) return finish(reject, new Error(stderr.trim() === '' ? `rg exited ${code}` : stderr.trim()))
+      const matched = new Map()
+      for (const [sessionId, entry] of state) {
+        if (entry.covered.size !== lowered.length) continue
+        matched.set(sessionId, { times: entry.times.sort((a, b) => a - b), counts: entry.counts })
+      }
+      finish(resolve, matched)
     })
   })
 }
@@ -562,4 +695,82 @@ export function apply(ctx) {
       sendJson(res, 200, { activity: Object.fromEntries(activity), elapsedMs: Date.now() - started })
     },
   }), `livegrep: POST ${ACTIVITY_PATH}`)
+
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact',
+    path: REFINE_PATH,
+    handler: async (req, res) => {
+      if (rejected(req, res)) return
+      if (req.method !== 'POST') {
+        res.statusCode = 405
+        res.setHeader('allow', 'POST')
+        res.end()
+        return
+      }
+      const essence = String(req.headers['content-type']).split(';', 1)[0]?.trim().toLowerCase()
+      if (essence !== 'application/json') {
+        sendJson(res, 415, { code: 'unsupported-media-type', message: 'content-type must be application/json' })
+        return
+      }
+      let text
+      try {
+        text = await readBoundedBody(req)
+      } catch {
+        sendJson(res, 400, { code: 'bad-request', message: 'request body unreadable' })
+        return
+      }
+      if (text === null) {
+        sendJson(res, 413, { code: 'payload-too-large', message: 'request body is too large' })
+        return
+      }
+      let body
+      try {
+        body = JSON.parse(text)
+      } catch {
+        sendJson(res, 400, { code: 'bad-request', message: 'request body must be JSON' })
+        return
+      }
+      const sessions = body?.sessions
+      const keywords = typeof body?.query === 'string'
+        ? body.query.trim().split(/\s+/).filter(keyword => keyword !== '')
+        : []
+      if (!Array.isArray(sessions) || sessions.length > MAX_SESSIONS || sessions.some(id => typeof id !== 'string')) {
+        sendJson(res, 400, { code: 'bad-request', message: 'sessions must be a list of Session ids' })
+        return
+      }
+      if (keywords.length === 0 || keywords.length > MAX_REFINE_KEYWORDS) {
+        sendJson(res, 400, { code: 'bad-request', message: 'query must name one to ten keywords' })
+        return
+      }
+
+      const targets = await resolvePaths(ctx.sessionPersistence, sessions)
+      if (targets.length === 0) {
+        sendJson(res, 200, { results: [], elapsedMs: 0 })
+        return
+      }
+
+      const started = Date.now()
+      const idsByPath = new Map(targets.map(target => [target.path, target.id]))
+      const controller = new AbortController()
+      const onClose = () => { controller.abort() }
+      res.on('close', onClose)
+      let matched
+      try {
+        matched = await runRefine(
+          targets.map(target => target.path),
+          idsByPath,
+          keywords,
+          controller.signal,
+        )
+      } catch (error) {
+        res.off('close', onClose)
+        if (controller.signal.aborted) return
+        sendJson(res, 500, { code: 'refine-failed', message: error instanceof Error ? error.message : String(error) })
+        return
+      }
+      res.off('close', onClose)
+      const results = [...matched].map(([id, value]) => ({ id, times: value.times, counts: value.counts }))
+      sendJson(res, 200, { results, elapsedMs: Date.now() - started })
+    },
+  }), `livegrep: POST ${REFINE_PATH}`)
 }

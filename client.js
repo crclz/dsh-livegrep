@@ -19,7 +19,7 @@ window.__ModuleLoader__.load({
     const en = {
       'action.label': 'Search session titles',
       'dialog.title': 'Search session titles',
-      'dialog.placeholder': 'Filter workspace and session titles',
+      'dialog.placeholder': 'Titles: content keywords',
       'dialog.empty': 'No session matches',
       'time.now': 'now',
       'time.minutes': '{n}min',
@@ -47,7 +47,7 @@ window.__ModuleLoader__.load({
     const zh = {
       'action.label': '搜索会话标题',
       'dialog.title': '搜索会话标题',
-      'dialog.placeholder': '按工作区名和会话标题过滤',
+      'dialog.placeholder': '标题:内容关键词',
       'dialog.empty': '没有匹配的会话',
       'time.now': '刚刚',
       'time.minutes': '{n}分钟',
@@ -487,6 +487,9 @@ window.__ModuleLoader__.load({
 .dsh-livegrep-activity { display: flex; align-items: center; gap: 4px; width: 100%; height: 9px; margin-top: 4px; }
 .dsh-livegrep-activity-zone { position: relative; flex: 1 1 0; min-width: 0; height: 6px; border-radius: 2px; background: var(--dsw-alias-bg-layer-2); box-shadow: inset 0 0 0 1px var(--dsw-alias-border-l2); overflow: hidden; }
 .dsh-livegrep-activity-label { flex: none; color: var(--dsw-alias-label-secondary); font-size: 9px; line-height: 1; }
+.dsh-livegrep-refine-bar { position: absolute; top: 0; bottom: 0; min-width: 5px; background: var(--dsw-alias-state-error-primary); }
+.dsh-livegrep-refine-older { position: absolute; top: 0; bottom: 0; right: 0; width: 3px; background: var(--dsw-alias-state-error-primary); }
+.dsh-livegrep-refine-count { color: var(--dsw-alias-state-error-primary); }
 .dsh-livegrep-activity-bar { position: absolute; top: 0; bottom: 0; min-width: 5px; background: var(--dsw-alias-state-success-primary); box-shadow: inset 0 -1px 0 rgba(0, 0, 0, 0.18); }
 .dsh-livegrep-title-line { display: flex; align-items: baseline; gap: 10px; width: 100%; min-width: 0; }
 .dsh-livegrep-title-main { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; line-height: 20px; }
@@ -584,6 +587,7 @@ window.__ModuleLoader__.load({
       const [query, setQuery] = React.useState('');
       const [selected, setSelected] = React.useState(0);
       const [activity, setActivity] = React.useState(() => new Map());
+      const [refine, setRefine] = React.useState({ phase: 'idle', byId: new Map() });
       const inputRef = React.useRef(null);
       const listRef = React.useRef(null);
       const latest = React.useRef({ list, archivedSessionIds });
@@ -633,7 +637,12 @@ window.__ModuleLoader__.load({
       }, [isOpen]);
 
       const labels = workspaceLabels(workspaces);
-      const terms = parseQuery(query);
+      // Only the first colon splits: the left half stays the fzf title query,
+      // the right half refines the surviving Sessions by message content.
+      const colonIndex = query.indexOf(':');
+      const titleQuery = colonIndex < 0 ? query : query.slice(0, colonIndex);
+      const refineKeywords = (colonIndex < 0 ? '' : query.slice(colonIndex + 1)).trim();
+      const terms = parseQuery(titleQuery);
       const now = Date.now();
       const rows = [];
       for (const id of candidateIds(list, archivedSessionIds)) {
@@ -676,8 +685,52 @@ window.__ModuleLoader__.load({
       if (terms.length === 0) rows.sort((a, b) => b.time - a.time);
       else rows.sort((a, b) => (a.bucket - b.bucket) || (b.score - a.score) || (a.length - b.length));
 
-      const active = rows.length === 0 ? -1 : Math.min(selected, rows.length - 1);
-      const activeId = active >= 0 ? rows[active].id : undefined;
+      const refineActive = refineKeywords !== '';
+      const refineMatches = refineActive && refine.phase === 'done' ? refine.byId : null;
+      const visibleRows = refineMatches === null ? rows : rows.filter(row => refineMatches.has(row.id));
+      const active = visibleRows.length === 0 ? -1 : Math.min(selected, visibleRows.length - 1);
+      const activeId = active >= 0 ? visibleRows[active].id : undefined;
+      const refineIdsKey = rows.map(row => row.id).join('|');
+
+      React.useEffect(() => {
+        if (!isOpen || refineKeywords === '') {
+          setRefine({ phase: 'idle', byId: new Map() });
+          return undefined;
+        }
+        const ids = refineIdsKey === '' ? [] : refineIdsKey.split('|');
+        if (ids.length === 0) {
+          setRefine({ phase: 'done', byId: new Map() });
+          return undefined;
+        }
+        const controller = new AbortController();
+        setRefine({ phase: 'searching', byId: new Map() });
+        const timer = setTimeout(async () => {
+          try {
+            const response = await fetch(new URL('livegrep/refine', document.baseURI).toString(), {
+              method: 'POST',
+              headers: { 'content-type': 'application/json' },
+              body: JSON.stringify({ sessions: ids, query: refineKeywords }),
+              signal: controller.signal,
+            });
+            if (!response.ok) throw new Error(`HTTP ${response.status}`);
+            const payload = await response.json();
+            const byId = new Map();
+            for (const result of Array.isArray(payload?.results) ? payload.results : []) {
+              if (typeof result?.id !== 'string' || !Array.isArray(result.times)) continue;
+              const counts = Array.isArray(result.counts) ? result.counts : [];
+              byId.set(result.id, { times: result.times, counts });
+            }
+            setRefine({ phase: 'done', byId });
+          } catch {
+            if (controller.signal.aborted) return;
+            setRefine({ phase: 'error', byId: new Map() });
+          }
+        }, 300);
+        return () => {
+          clearTimeout(timer);
+          controller.abort();
+        };
+      }, [isOpen, refineKeywords, refineIdsKey]);
 
       React.useEffect(() => {
         const node = listRef.current;
@@ -693,16 +746,20 @@ window.__ModuleLoader__.load({
         onOpenSession(id);
       };
 
-      /** Merge message times into stripes, grouped by the rail zone they end in. */
-      const activityZones = (sessionId) => {
+      /** Project merged message times onto the four rail zones. */
+      const projectZones = (times) => {
         const zones = ACTIVITY_ZONES.map(() => []);
-        const times = activity.get(sessionId);
-        if (times === undefined) return zones;
+        if (times === undefined || times.length === 0) return { zones, older: false };
         const windowStart = now - ACTIVITY_WINDOW_MS;
+        let older = false;
         const merged = [];
         let current = null;
         for (const time of times) {
-          if (time < windowStart || time > now) continue;
+          if (time < windowStart) {
+            older = true;
+            continue;
+          }
+          if (time > now) continue;
           if (current !== null && time - current.end < ACTIVITY_GAP_MS) {
             current.end = time;
             continue;
@@ -722,12 +779,18 @@ window.__ModuleLoader__.load({
           const far = Math.max(0, Math.min((farAge - lower) / span, 1));
           zones[index].push({ left: near * 100, width: Math.max((far - near) * 100, 0.35) });
         }
-        return zones;
+        return { zones, older };
       };
 
-      const body = rows.length === 0
+      const activityZones = (sessionId) => projectZones(activity.get(sessionId)).zones;
+      const refineMarks = (sessionId) => projectZones(refine.byId.get(sessionId)?.times);
+
+      const body = visibleRows.length === 0
         ? h('div', { className: 'dsh-livegrep-note' }, t('dialog.empty'))
-        : h('ul', { className: 'dsh-livegrep-title-list', ref: listRef }, rows.map((row, index) => h('li', { key: row.id },
+        : h('ul', { className: 'dsh-livegrep-title-list', ref: listRef }, visibleRows.map((row, index) => {
+          const marks = refineActive && refine.phase === 'done' ? refineMarks(row.id) : null;
+          const counts = marks === null ? [] : (refine.byId.get(row.id)?.counts ?? []);
+          return h('li', { key: row.id },
           h('button', {
             type: 'button',
             className: index === active
@@ -746,16 +809,27 @@ window.__ModuleLoader__.load({
             h('span', { className: 'dsh-livegrep-title-meta' },
               timeLabel(row.time, now, t),
               row.workspaceChars.length === 0 ? null : ' - ',
-              row.workspaceChars.length === 0 ? null : highlighted(row.workspaceChars, row.workspaceHits))),
+              row.workspaceChars.length === 0 ? null : highlighted(row.workspaceChars, row.workspaceHits),
+              counts.length === 0 ? null : ' · ',
+              counts.length === 0 ? null : h('span', { className: 'dsh-livegrep-refine-count' }, counts.join(' ')))),
           h('span', { className: 'dsh-livegrep-activity' },
             activityZones(row.id).map((segments, zoneIndex) => h(React.Fragment, { key: `zone-${zoneIndex}` },
               h('span', { className: 'dsh-livegrep-activity-zone' },
                 segments.map((segment, segmentIndex) => h('span', {
-                  key: segmentIndex,
+                  key: `green-${segmentIndex}`,
                   className: 'dsh-livegrep-activity-bar',
                   style: { left: `${segment.left}%`, width: `${segment.width}%` },
-                }))),
-              h('span', { className: 'dsh-livegrep-activity-label' }, ACTIVITY_ZONE_LABELS[zoneIndex]))))))));
+                })),
+                (marks === null ? [] : marks.zones[zoneIndex]).map((segment, segmentIndex) => h('span', {
+                  key: `red-${segmentIndex}`,
+                  className: 'dsh-livegrep-refine-bar',
+                  style: { left: `${segment.left}%`, width: `${segment.width}%` },
+                })),
+                marks !== null && marks.older && zoneIndex === ACTIVITY_ZONES.length - 1
+                  ? h('span', { className: 'dsh-livegrep-refine-older' })
+                  : null),
+              h('span', { className: 'dsh-livegrep-activity-label' }, ACTIVITY_ZONE_LABELS[zoneIndex]))))));
+        }));
 
       return h(React.Fragment, null,
         h('style', null, CSS),
