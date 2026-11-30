@@ -397,14 +397,10 @@ window.__ModuleLoader__.load({
 
     const DAY = 86400000;
 
-    /** Hard recency ladder: 5m, 30m, 1h, 6h, 12h, 24h, 3d, 7d, then everything older. */
+    /** Hard recency ladder: 4h, 8h, 3d, 7d, then everything older. */
     const RECENCY_BUCKETS = [
-      5 * 60000,
-      30 * 60000,
-      3600000,
-      6 * 3600000,
-      12 * 3600000,
-      24 * 3600000,
+      4 * 3600000,
+      8 * 3600000,
       3 * DAY,
       7 * DAY,
     ];
@@ -492,8 +488,9 @@ window.__ModuleLoader__.load({
 .dsh-livegrep-activity-zone { position: relative; flex: 1 1 0; min-width: 0; height: 6px; border-radius: 2px; background: var(--dsw-alias-bg-layer-2); box-shadow: inset 0 0 0 1px var(--dsw-alias-border-l2); overflow: hidden; }
 .dsh-livegrep-activity-label { flex: none; color: var(--dsw-alias-label-secondary); font-size: 9px; line-height: 1; }
 .dsh-livegrep-activity-bar { position: absolute; top: 0; bottom: 0; min-width: 5px; background: var(--dsw-alias-state-success-primary); box-shadow: inset 0 -1px 0 rgba(0, 0, 0, 0.18); }
-.dsh-livegrep-title-main { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; line-height: 20px; }
-.dsh-livegrep-title-meta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 16px; }
+.dsh-livegrep-title-line { display: flex; align-items: baseline; gap: 10px; width: 100%; min-width: 0; }
+.dsh-livegrep-title-main { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; line-height: 20px; }
+.dsh-livegrep-title-meta { flex: 0 1 auto; min-width: 0; max-width: 50%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 16px; }
 .dsh-livegrep-title-row:hover, .dsh-livegrep-title-row:focus-visible, .dsh-livegrep-title-row-active { background: var(--dsw-alias-bg-layer-2); outline: none; }
 
 `;
@@ -741,14 +738,15 @@ window.__ModuleLoader__.load({
               else setSelected(index);
             },
           },
-          h('span', { className: 'dsh-livegrep-title-main' },
-            row.fallbackTitle
-              ? row.display
-              : highlighted(row.titleChars, row.titleHits)),
-          h('span', { className: 'dsh-livegrep-title-meta' },
-            row.workspaceChars.length === 0 ? null : highlighted(row.workspaceChars, row.workspaceHits),
-            row.workspaceChars.length === 0 ? '' : ' - ',
-            timeLabel(row.time, now, t)),
+          h('span', { className: 'dsh-livegrep-title-line' },
+            h('span', { className: 'dsh-livegrep-title-main' },
+              row.fallbackTitle
+                ? row.display
+                : highlighted(row.titleChars, row.titleHits)),
+            h('span', { className: 'dsh-livegrep-title-meta' },
+              timeLabel(row.time, now, t),
+              row.workspaceChars.length === 0 ? null : ' - ',
+              row.workspaceChars.length === 0 ? null : highlighted(row.workspaceChars, row.workspaceHits))),
           h('span', { className: 'dsh-livegrep-activity' },
             activityZones(row.id).map((segments, zoneIndex) => h(React.Fragment, { key: `zone-${zoneIndex}` },
               h('span', { className: 'dsh-livegrep-activity-zone' },
