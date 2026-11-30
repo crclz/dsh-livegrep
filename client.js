@@ -795,8 +795,18 @@ window.__ModuleLoader__.load({
 
       const keywordColor = (index) => REFINE_COLORS[index % REFINE_COLORS.length];
 
+      /** One coloured number per keyword, separated by spaces. */
+      const keywordNumbers = (values) => {
+        const nodes = [];
+        values.forEach((value, index) => {
+          if (index > 0) nodes.push(' ');
+          nodes.push(h('span', { key: index, style: { color: keywordColor(index) } }, String(value)));
+        });
+        return nodes;
+      };
+
       /** One rail row: the same four boxes, optional shared labels, one colour. */
-      const railRow = (bars, older, color, showLabels) => h('span', { className: 'dsh-livegrep-activity' },
+      const railRow = (bars, older, color, showLabels, trailing) => h('span', { className: 'dsh-livegrep-activity' },
         ACTIVITY_ZONES.map((_, zoneIndex) => h(React.Fragment, { key: `zone-${zoneIndex}` },
           h('span', { className: 'dsh-livegrep-activity-zone' },
             h('span', { className: 'dsh-livegrep-activity-rail' },
@@ -812,13 +822,17 @@ window.__ModuleLoader__.load({
             className: showLabels
               ? 'dsh-livegrep-activity-label'
               : 'dsh-livegrep-activity-label dsh-livegrep-activity-label-spacer',
-          }, ACTIVITY_ZONE_LABELS[zoneIndex]))));
+          }, ACTIVITY_ZONE_LABELS[zoneIndex]))),
+        trailing === undefined ? null : trailing);
 
       const body = visibleRows.length === 0
         ? h('div', { className: 'dsh-livegrep-note' }, t('dialog.empty'))
         : h('ul', { className: 'dsh-livegrep-title-list', ref: listRef }, visibleRows.map((row, index) => {
           const marks = refineActive && refine.phase === 'done' ? refineMarks(row.id) : null;
           const value = marks === null ? undefined : refine.byId.get(row.id);
+          const totals = value === undefined
+            ? null
+            : keywordNumbers(value.perKeyword.map(list => list.length));
           const keywordRows = [];
           if (value !== undefined) {
             value.perKeyword.forEach((times, keywordIndex) => {
@@ -846,8 +860,10 @@ window.__ModuleLoader__.load({
                 : highlighted(row.titleChars, row.titleHits)),
             h('span', { className: 'dsh-livegrep-title-meta' },
               timeLabel(row.time, now, t),
-              row.workspaceChars.length === 0 ? null : ' - ',
-              row.workspaceChars.length === 0 ? null : highlighted(row.workspaceChars, row.workspaceHits))),
+              row.workspaceChars.length === 0 ? null : ' ',
+              row.workspaceChars.length === 0 ? null : highlighted(row.workspaceChars, row.workspaceHits),
+              totals === null ? null : ' ',
+              totals)),
           h('span', { className: 'dsh-livegrep-activity-stack' },
             railRow(activityZones(row.id), false, ACTIVITY_GREEN, true),
             keywordRows)));
