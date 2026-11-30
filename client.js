@@ -35,7 +35,7 @@ window.__ModuleLoader__.load({
       'grep.empty': 'No user message matches',
       'grep.error': 'Search failed',
       'grep.errorReason': 'Search failed: {reason}',
-      'shortcut.title': 'Search session titles',
+      'shortcut.title': 'Livegrep - title search',
       'mode.space': 'Words',
       'mode.literal': 'Literal',
       'mode.regex': 'Regex',
@@ -66,7 +66,7 @@ window.__ModuleLoader__.load({
       'grep.empty': '没有用户消息匹配',
       'grep.error': '搜索失败',
       'grep.errorReason': '搜索失败：{reason}',
-      'shortcut.title': '搜索会话标题',
+      'shortcut.title': 'livegrep - 搜索标题',
       'mode.space': '空格',
       'mode.literal': '字面',
       'mode.regex': '正则',
@@ -1037,28 +1037,19 @@ window.__ModuleLoader__.load({
           workspaceNavigation.openSession(sessionId);
         };
 
+        const translate = locale.bind(NS);
+
         // Cmd/Ctrl+P opens the title search. `regions` omits the terminal so the
         // shell keeps Ctrl+P, and the binding stays user-editable in Settings.
         const shortcuts = ctx.get('shortcuts');
         if (shortcuts !== undefined) {
-          const translate = locale.bind(NS);
           ctx.effect(() => shortcuts.register({
             id: 'livegrep.title',
             label: () => translate('shortcut.title'),
             aliases: ['livegrep', 'session titles', 'titles'],
-            // The shipped session.search owns primary+K on desktop, and the Web
-            // adapter admits only primary+alt / primary+shift style chords, so
-            // primary+shift+K is the one combination both sides accept.
-            defaults: {
-              'web:macos': { code: 'KeyK', modifiers: ['primary', 'shift'] },
-              'web:windows': { code: 'KeyK', modifiers: ['primary', 'shift'] },
-              // Linux Web admits only the three shipped browser-fixed chords, so
-              // this profile stays unbound instead of failing activation.
-
-              'desktop:macos': { code: 'KeyK', modifiers: ['primary', 'shift'] },
-              'desktop:windows': { code: 'KeyK', modifiers: ['primary', 'shift'] },
-              'desktop:linux': { code: 'KeyK', modifiers: ['primary', 'shift'] },
-            },
+            // No default binding: the command appears in Settings → Shortcuts as
+            // "No shortcut" and each user records their own combination.
+            defaults: {},
             regions: ['page', 'editable'],
             modals: [],
             resolve: () => ({ status: 'handled', run: () => titleStore.set(true) }),
