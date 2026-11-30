@@ -488,8 +488,9 @@ window.__ModuleLoader__.load({
 .dsh-livegrep-panel-wide { width: min(550px, 92vw); height: calc(50vh - 12px); max-height: none; }
 .dsh-livegrep-title-list { flex: 1 1 auto; min-width: 0; overflow: auto; margin: 0; padding: 2px 0; list-style: none; }
 .dsh-livegrep-title-row { display: flex; flex-direction: column; justify-content: center; gap: 1px; width: 100%; padding: 5px 14px; border: 0; background: transparent; color: var(--dsw-alias-label-primary); font: inherit; text-align: left; cursor: pointer; }
-.dsh-livegrep-activity { position: relative; display: block; width: 100%; height: 6px; margin-top: 4px; border-radius: 2px; background: var(--dsw-alias-bg-layer-2); box-shadow: inset 0 0 0 1px var(--dsw-alias-border-l2); overflow: hidden; }
-.dsh-livegrep-activity-tick { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--dsw-alias-label-secondary); }
+.dsh-livegrep-activity { display: flex; align-items: center; gap: 4px; width: 100%; height: 9px; margin-top: 4px; }
+.dsh-livegrep-activity-zone { position: relative; flex: 1 1 0; min-width: 0; height: 6px; border-radius: 2px; background: var(--dsw-alias-bg-layer-2); box-shadow: inset 0 0 0 1px var(--dsw-alias-border-l2); overflow: hidden; }
+.dsh-livegrep-activity-label { flex: none; color: var(--dsw-alias-label-secondary); font-size: 9px; line-height: 1; }
 .dsh-livegrep-activity-bar { position: absolute; top: 0; bottom: 0; min-width: 5px; background: var(--dsw-alias-state-success-primary); box-shadow: inset 0 -1px 0 rgba(0, 0, 0, 0.18); }
 .dsh-livegrep-title-main { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; line-height: 20px; }
 .dsh-livegrep-title-meta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 16px; }
@@ -567,6 +568,9 @@ window.__ModuleLoader__.load({
     const ACTIVITY_GAP_MS = 30 * 60 * 1000
     /** A lone message still gets this much width so it stays visible. */
     const ACTIVITY_MIN_SPAN_MS = 60 * 1000
+    /** Boundary labels drawn after each bar, in the order the zones end. */
+    const ACTIVITY_ZONE_LABELS = ['8', '1', '3', '7']
+
     /** Four equal rail quarters: up to 8h, 24h, 3 days, and 7 days. */
     const ACTIVITY_ZONES = [
       8 * 60 * 60 * 1000,
@@ -683,26 +687,11 @@ window.__ModuleLoader__.load({
         onOpenSession(id);
       };
 
-      /**
-       * Rail position of one age, from its left (now) edge to its right (seven
-       * days ago) edge: each zone (24h, 3d, 7d) owns an equal third.
-       */
-      const share = 1 / ACTIVITY_ZONES.length;
-      const ageFraction = (age) => {
-        const clamped = Math.max(0, Math.min(age, ACTIVITY_WINDOW_MS));
-        let lower = 0;
-        for (let index = 0; index < ACTIVITY_ZONES.length; index += 1) {
-          const upper = ACTIVITY_ZONES[index];
-          if (clamped <= upper) return index * share + ((clamped - lower) / (upper - lower)) * share;
-          lower = upper;
-        }
-        return 1;
-      };
-
-      /** Merge message times into stripes projected on the seven-day rail. */
-      const activitySegments = (sessionId) => {
+      /** Merge message times into stripes, grouped by the rail zone they end in. */
+      const activityZones = (sessionId) => {
+        const zones = ACTIVITY_ZONES.map(() => []);
         const times = activity.get(sessionId);
-        if (times === undefined) return [];
+        if (times === undefined) return zones;
         const windowStart = now - ACTIVITY_WINDOW_MS;
         const merged = [];
         let current = null;
@@ -715,16 +704,19 @@ window.__ModuleLoader__.load({
           current = { start: time, end: time };
           merged.push(current);
         }
-        // The rail reads left = now, right = seven days ago. Half of its width
-        // covers the last day, the other half the six days before it.
-        return merged.map((segment) => {
-          const nearFrac = ageFraction(now - segment.end);
-          const farFrac = ageFraction(now - segment.start);
-          const left = nearFrac * 100;
-          const width = Math.max((farFrac - nearFrac) * 100, 0.35);
-          const clampedLeft = Math.max(0, Math.min(left, 99.6));
-          return { left: clampedLeft, width: Math.min(width, 100 - clampedLeft) };
-        });
+        // Every bar reads left = that zone's near edge, right = its far edge.
+        for (const segment of merged) {
+          const nearAge = now - segment.end;
+          const farAge = now - segment.start;
+          const index = ACTIVITY_ZONES.findIndex(upper => nearAge <= upper);
+          if (index < 0) continue;
+          const lower = index === 0 ? 0 : ACTIVITY_ZONES[index - 1];
+          const span = ACTIVITY_ZONES[index] - lower;
+          const near = Math.max(0, Math.min((nearAge - lower) / span, 1));
+          const far = Math.max(0, Math.min((farAge - lower) / span, 1));
+          zones[index].push({ left: near * 100, width: Math.max((far - near) * 100, 0.35) });
+        }
+        return zones;
       };
 
       const body = rows.length === 0
@@ -749,16 +741,14 @@ window.__ModuleLoader__.load({
             row.workspaceChars.length === 0 ? '' : ' - ',
             timeLabel(row.time, now, t)),
           h('span', { className: 'dsh-livegrep-activity' },
-            activitySegments(row.id).map((segment, segmentIndex) => h('span', {
-              key: segmentIndex,
-              className: 'dsh-livegrep-activity-bar',
-              style: { left: `${segment.left}%`, width: `${segment.width}%` },
-            })),
-            ACTIVITY_ZONES.slice(0, -1).map((_, index) => h('span', {
-              key: `tick-${index}`,
-              className: 'dsh-livegrep-activity-tick',
-              style: { left: `${((index + 1) / ACTIVITY_ZONES.length) * 100}%` },
-            })))))));
+            activityZones(row.id).map((segments, zoneIndex) => h(React.Fragment, { key: `zone-${zoneIndex}` },
+              h('span', { className: 'dsh-livegrep-activity-zone' },
+                segments.map((segment, segmentIndex) => h('span', {
+                  key: segmentIndex,
+                  className: 'dsh-livegrep-activity-bar',
+                  style: { left: `${segment.left}%`, width: `${segment.width}%` },
+                }))),
+              h('span', { className: 'dsh-livegrep-activity-label' }, ACTIVITY_ZONE_LABELS[zoneIndex]))))))));
 
       return h(React.Fragment, null,
         h('style', null, CSS),
