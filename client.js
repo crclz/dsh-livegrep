@@ -493,12 +493,13 @@ window.__ModuleLoader__.load({
 .dsh-livegrep-mode:hover { background: var(--dsw-alias-bg-layer-2); }
 .dsh-livegrep-mode-active { color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-layer-2); border-color: var(--dsw-alias-border-l1); }
 .dsh-livegrep-panel-wide { width: min(1100px, 96vw); height: calc(50vh - 12px); max-height: none; }
-.dsh-livegrep-title-list { flex: 1 1 60%; min-width: 0; overflow: auto; margin: 0; padding: 2px 0; list-style: none; }
+.dsh-livegrep-preview { flex: 0 0 96px; min-width: 0; overflow: auto; padding: 6px 10px; border-left: 1px solid var(--dsw-alias-border-l1); font-size: 14px; line-height: 21px; text-align: right; color: var(--dsw-alias-label-secondary); }
+.dsh-livegrep-title-list { flex: 1 1 auto; min-width: 0; overflow: auto; margin: 0; padding: 2px 0; list-style: none; }
 .dsh-livegrep-title-row { display: flex; flex-direction: column; justify-content: center; gap: 1px; width: 100%; padding: 5px 14px; border: 0; background: transparent; color: var(--dsw-alias-label-primary); font: inherit; text-align: left; cursor: pointer; }
 .dsh-livegrep-title-main { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; line-height: 20px; }
 .dsh-livegrep-title-meta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 16px; }
 .dsh-livegrep-title-row:hover, .dsh-livegrep-title-row:focus-visible, .dsh-livegrep-title-row-active { background: var(--dsw-alias-bg-layer-2); outline: none; }
-.dsh-livegrep-preview { flex: 0 0 40%; min-width: 0; overflow: auto; padding: 6px 12px; border-left: 1px solid var(--dsw-alias-border-l1); font-size: 14px; line-height: 21px; white-space: pre-wrap; word-break: break-word; }
+
 .dsh-livegrep-preview-note { color: var(--dsw-alias-label-secondary); font-size: 14px; line-height: 21px; }
 .dsh-livegrep-preview-item { padding: 4px 0; }
 .dsh-livegrep-preview-item + .dsh-livegrep-preview-item { border-top: 1px solid var(--dsw-alias-border-l1); }
@@ -689,10 +690,14 @@ window.__ModuleLoader__.load({
       else if (preview.phase === 'error') previewBody = h('div', { className: 'dsh-livegrep-preview-note' }, t('preview.error'));
       else if (preview.messages.length === 0) previewBody = h('div', { className: 'dsh-livegrep-preview-note' }, t('preview.empty'));
       else {
-        previewBody = preview.messages.map((text, index) => h('div', {
-          key: index,
-          className: 'dsh-livegrep-preview-item',
-        }, truncate(text, PREVIEW_CHARS)));
+        const previewNow = Date.now();
+        previewBody = preview.messages.map((message, index) => {
+          const time = typeof message === 'object' && message !== null && typeof message.time === 'number'
+            ? message.time
+            : 0;
+          return h('div', { key: index, className: 'dsh-livegrep-preview-item' },
+            time === 0 ? '' : timeLabel(time, previewNow, t));
+        });
       }
 
       const body = rows.length === 0

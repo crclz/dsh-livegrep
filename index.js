@@ -225,12 +225,15 @@ async function recentMessages(sessionPersistence, sessionId) {
         if (event?.type !== 'user/message') continue
         if (event.data?.source?.kind !== 'user') continue
         const text = messageText(event)
-        if (text !== '') collected.push(text)
+        if (text !== '') collected.push({ time: typeof event.time === 'number' ? event.time : 0, text })
       }
       if (collected.length >= PREVIEW_MESSAGES || from === 0) break
       from = Math.max(0, from - TAIL_EVENTS * 2)
     }
-    return collected.slice(-PREVIEW_MESSAGES).reverse().map(text => clip(text, PREVIEW_CHARS))
+    return collected.slice(-PREVIEW_MESSAGES).reverse().map(message => ({
+      time: message.time,
+      text: clip(message.text, PREVIEW_CHARS),
+    }))
   } finally {
     await handle.close()
   }
