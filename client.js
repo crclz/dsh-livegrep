@@ -484,12 +484,13 @@ window.__ModuleLoader__.load({
 .dsh-livegrep-panel-wide { width: min(550px, 92vw); height: calc(50vh - 12px); max-height: none; }
 .dsh-livegrep-title-list { flex: 1 1 auto; min-width: 0; overflow: auto; margin: 0; padding: 2px 0; list-style: none; }
 .dsh-livegrep-title-row { display: flex; flex-direction: column; justify-content: center; gap: 1px; width: 100%; padding: 5px 14px; border: 0; background: transparent; color: var(--dsw-alias-label-primary); font: inherit; text-align: left; cursor: pointer; }
-.dsh-livegrep-activity { display: flex; align-items: center; gap: 4px; width: 100%; height: 9px; margin-top: 4px; }
-.dsh-livegrep-activity-zone { position: relative; flex: 1 1 0; min-width: 0; height: 6px; border-radius: 2px; background: var(--dsw-alias-bg-layer-2); box-shadow: inset 0 0 0 1px var(--dsw-alias-border-l2); overflow: hidden; }
+.dsh-livegrep-activity-stack { display: flex; flex-direction: column; gap: 2px; width: 100%; margin-top: 4px; }
+.dsh-livegrep-activity { display: flex; align-items: center; gap: 4px; width: 100%; }
+.dsh-livegrep-activity-zone { flex: 1 1 0; min-width: 0; }
+.dsh-livegrep-activity-rail { position: relative; display: block; height: 6px; border-radius: 2px; background: var(--dsw-alias-bg-layer-2); box-shadow: inset 0 0 0 1px var(--dsw-alias-border-l2); overflow: hidden; }
 .dsh-livegrep-activity-label { flex: none; color: var(--dsw-alias-label-secondary); font-size: 9px; line-height: 1; }
-.dsh-livegrep-refine-bar { position: absolute; top: 0; bottom: 0; min-width: 5px; background: var(--dsw-alias-state-error-primary); }
+.dsh-livegrep-activity-label-spacer { visibility: hidden; }
 .dsh-livegrep-refine-older { position: absolute; top: 0; bottom: 0; right: 0; width: 3px; background: var(--dsw-alias-state-error-primary); }
-.dsh-livegrep-refine-count { color: var(--dsw-alias-state-error-primary); }
 .dsh-livegrep-activity-bar { position: absolute; top: 0; bottom: 0; min-width: 5px; background: var(--dsw-alias-state-success-primary); box-shadow: inset 0 -1px 0 rgba(0, 0, 0, 0.18); }
 .dsh-livegrep-title-line { display: flex; align-items: baseline; gap: 10px; width: 100%; min-width: 0; }
 .dsh-livegrep-title-main { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; line-height: 20px; }
@@ -568,6 +569,11 @@ window.__ModuleLoader__.load({
     const ACTIVITY_GAP_MS = 30 * 60 * 1000
     /** A lone message still gets this much width so it stays visible. */
     const ACTIVITY_MIN_SPAN_MS = 60 * 1000
+    /** One accent per keyword, reused cyclically after the fifth. */
+    const REFINE_COLORS = ['#e5534b', '#e8890c', '#c9a227', '#3b82f6', '#8b5cf6']
+    /** Activity green, kept as a literal var so the rail row can share one style prop. */
+    const ACTIVITY_GREEN = 'var(--dsw-alias-state-success-primary)'
+
     /** Boundary labels drawn after each bar, in the order the zones end. */
     const ACTIVITY_ZONE_LABELS = ['8h', '1d', '3d', '7d']
 
@@ -717,8 +723,10 @@ window.__ModuleLoader__.load({
             const byId = new Map();
             for (const result of Array.isArray(payload?.results) ? payload.results : []) {
               if (typeof result?.id !== 'string' || !Array.isArray(result.times)) continue;
-              const counts = Array.isArray(result.counts) ? result.counts : [];
-              byId.set(result.id, { times: result.times, counts });
+              const perKeyword = Array.isArray(result.perKeyword)
+                ? result.perKeyword.filter(list => Array.isArray(list))
+                : [];
+              byId.set(result.id, { times: result.times, perKeyword });
             }
             setRefine({ phase: 'done', byId });
           } catch {
@@ -785,11 +793,41 @@ window.__ModuleLoader__.load({
       const activityZones = (sessionId) => projectZones(activity.get(sessionId)).zones;
       const refineMarks = (sessionId) => projectZones(refine.byId.get(sessionId)?.times);
 
+      const keywordColor = (index) => REFINE_COLORS[index % REFINE_COLORS.length];
+
+      /** One rail row: the same four boxes, optional shared labels, one colour. */
+      const railRow = (bars, older, color, showLabels) => h('span', { className: 'dsh-livegrep-activity' },
+        ACTIVITY_ZONES.map((_, zoneIndex) => h(React.Fragment, { key: `zone-${zoneIndex}` },
+          h('span', { className: 'dsh-livegrep-activity-zone' },
+            h('span', { className: 'dsh-livegrep-activity-rail' },
+              bars[zoneIndex].map((segment, segmentIndex) => h('span', {
+                key: segmentIndex,
+                className: 'dsh-livegrep-activity-bar',
+                style: { left: `${segment.left}%`, width: `${segment.width}%`, background: color },
+              })),
+              older && zoneIndex === ACTIVITY_ZONES.length - 1
+                ? h('span', { className: 'dsh-livegrep-refine-older', style: { background: color } })
+                : null)),
+          h('span', {
+            className: showLabels
+              ? 'dsh-livegrep-activity-label'
+              : 'dsh-livegrep-activity-label dsh-livegrep-activity-label-spacer',
+          }, ACTIVITY_ZONE_LABELS[zoneIndex]))));
+
       const body = visibleRows.length === 0
         ? h('div', { className: 'dsh-livegrep-note' }, t('dialog.empty'))
         : h('ul', { className: 'dsh-livegrep-title-list', ref: listRef }, visibleRows.map((row, index) => {
           const marks = refineActive && refine.phase === 'done' ? refineMarks(row.id) : null;
-          const counts = marks === null ? [] : (refine.byId.get(row.id)?.counts ?? []);
+          const value = marks === null ? undefined : refine.byId.get(row.id);
+          const keywordRows = [];
+          if (value !== undefined) {
+            value.perKeyword.forEach((times, keywordIndex) => {
+              if (times.length === 0) return;
+              const projection = projectZones(times);
+              keywordRows.push(h(React.Fragment, { key: `kw-${keywordIndex}` },
+                railRow(projection.zones, projection.older, keywordColor(keywordIndex), false)));
+            });
+          }
           return h('li', { key: row.id },
           h('button', {
             type: 'button',
@@ -809,26 +847,10 @@ window.__ModuleLoader__.load({
             h('span', { className: 'dsh-livegrep-title-meta' },
               timeLabel(row.time, now, t),
               row.workspaceChars.length === 0 ? null : ' - ',
-              row.workspaceChars.length === 0 ? null : highlighted(row.workspaceChars, row.workspaceHits),
-              counts.length === 0 ? null : ' · ',
-              counts.length === 0 ? null : h('span', { className: 'dsh-livegrep-refine-count' }, counts.join(' ')))),
-          h('span', { className: 'dsh-livegrep-activity' },
-            activityZones(row.id).map((segments, zoneIndex) => h(React.Fragment, { key: `zone-${zoneIndex}` },
-              h('span', { className: 'dsh-livegrep-activity-zone' },
-                segments.map((segment, segmentIndex) => h('span', {
-                  key: `green-${segmentIndex}`,
-                  className: 'dsh-livegrep-activity-bar',
-                  style: { left: `${segment.left}%`, width: `${segment.width}%` },
-                })),
-                (marks === null ? [] : marks.zones[zoneIndex]).map((segment, segmentIndex) => h('span', {
-                  key: `red-${segmentIndex}`,
-                  className: 'dsh-livegrep-refine-bar',
-                  style: { left: `${segment.left}%`, width: `${segment.width}%` },
-                })),
-                marks !== null && marks.older && zoneIndex === ACTIVITY_ZONES.length - 1
-                  ? h('span', { className: 'dsh-livegrep-refine-older' })
-                  : null),
-              h('span', { className: 'dsh-livegrep-activity-label' }, ACTIVITY_ZONE_LABELS[zoneIndex]))))));
+              row.workspaceChars.length === 0 ? null : highlighted(row.workspaceChars, row.workspaceHits))),
+          h('span', { className: 'dsh-livegrep-activity-stack' },
+            railRow(activityZones(row.id), false, ACTIVITY_GREEN, true),
+            keywordRows)));
         }));
 
       return h(React.Fragment, null,

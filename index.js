@@ -157,31 +157,6 @@ function collapse(value) {
   return value.replace(/\s+/g, ' ')
 }
 
-/** Concatenate the text blocks of one message. */
-function textBlocks(blocks) {
-  if (!Array.isArray(blocks)) return ''
-  const parts = []
-  for (const block of blocks) {
-    if (block?.type === 'text' && typeof block.text === 'string') parts.push(block.text)
-  }
-  return parts.join('\n')
-}
-
-/**
- * The searchable text of one refined message: a human user message or an
- * assistant reply. Injected user messages, tool calls, reasoning, system and
- * developer messages all answer ''.
- */
-function refineText(event) {
-  if (event?.type === 'user/message') {
-    return event.data?.source?.kind === 'user' ? textBlocks(event.data?.content) : ''
-  }
-  if (event?.type === 'assistant/message') {
-    return event.data?.message?.role === 'assistant' ? textBlocks(event.data.message.content) : ''
-  }
-  return ''
-}
-
 /** Concatenate the text blocks of one user message. */
 function messageText(event) {
   const content = event?.data?.content
@@ -300,24 +275,11 @@ export function runActivity(paths, idsByPath, cutoff, signal) {
   })
 }
 
-/**
- * Refine candidate Sessions by keywords split across their human user messages
- * and assistant replies: a Session qualifies when every keyword appears
- * somewhere in it, in any message.
- * @returns Map from Session id to the ascending times of messages carrying any keyword.
- */
-export function runRefine(paths, idsByPath, keywords, signal) {
+/** Run ripgrep and return its stdout; a missing match is an empty string. */
+function rgStdout(args, signal) {
   return new Promise((resolve, reject) => {
-    const lowered = keywords.map(keyword => keyword.toLowerCase())
-    const alternatives = keywords.map(keyword => escapeRegex(keyword)).join('|')
-    const pattern = `^\\{"type":"(?:user/message|assistant/message)".*(?:${alternatives})`
-    const child = spawn(
-      'rg',
-      ['--no-config', '-z', '--no-messages', '--json', '-i', '-e', pattern, ...paths],
-      { stdio: ['ignore', 'pipe', 'pipe'] },
-    )
-    const state = new Map()
-    let buffer = ''
+    const child = spawn('rg', args, { stdio: ['ignore', 'pipe', 'pipe'] })
+    let stdout = ''
     let stderr = ''
     let settled = false
     const finish = (operation, value) => {
@@ -338,70 +300,85 @@ export function runRefine(paths, idsByPath, keywords, signal) {
       }
       signal.addEventListener('abort', onAbort, { once: true })
     }
-    const consume = (line) => {
-      if (line === '') return
-      let record
-      try {
-        record = JSON.parse(line)
-      } catch {
-        return
-      }
-      if (record?.type !== 'match') return
-      const path = record.data?.path?.text
-      const raw = record.data?.lines?.text
-      if (typeof path !== 'string' || typeof raw !== 'string') return
-      const sessionId = idsByPath.get(path)
-      if (sessionId === undefined) return
-      let event
-      try {
-        event = JSON.parse(raw)
-      } catch {
-        return
-      }
-      const text = refineText(event)
-      if (text === '') return
-      const haystack = text.toLowerCase()
-      let entry = state.get(sessionId)
-      if (entry === undefined) {
-        entry = { times: [], covered: new Set(), counts: lowered.map(() => 0) }
-        state.set(sessionId, entry)
-      }
-      let hit = false
-      for (let index = 0; index < lowered.length; index += 1) {
-        if (haystack.includes(lowered[index])) {
-          // One message counts once per keyword, however often the word repeats.
-          entry.covered.add(index)
-          entry.counts[index] += 1
-          hit = true
-        }
-      }
-      if (hit) entry.times.push(typeof event.time === 'number' ? event.time : 0)
-    }
     child.stdout.setEncoding('utf8')
-    child.stdout.on('data', (chunk) => {
-      buffer += chunk
-      let newline = buffer.indexOf('\n')
-      while (newline >= 0) {
-        consume(buffer.slice(0, newline))
-        buffer = buffer.slice(newline + 1)
-        newline = buffer.indexOf('\n')
-      }
-    })
+    child.stdout.on('data', (chunk) => { stdout += chunk })
     child.stderr.setEncoding('utf8')
     child.stderr.on('data', (chunk) => { stderr += chunk })
     child.on('error', (error) => { finish(reject, error) })
     child.on('close', (code) => {
-      consume(buffer.trim())
-      if (code === 1) return finish(resolve, new Map())
+      if (code === 1) return finish(resolve, '')
+      // A Session log appended while ripgrep reads it leaves a torn zstd tail:
+      // ripgrep still prints every readable match and then exits 2. Those lines
+      // are real, so take them; only an empty result means the pass truly failed.
+      if (code === 2 && stdout !== '') return finish(resolve, stdout)
       if (code !== 0) return finish(reject, new Error(stderr.trim() === '' ? `rg exited ${code}` : stderr.trim()))
-      const matched = new Map()
-      for (const [sessionId, entry] of state) {
-        if (entry.covered.size !== lowered.length) continue
-        matched.set(sessionId, { times: entry.times.sort((a, b) => a - b), counts: entry.counts })
-      }
-      finish(resolve, matched)
+      finish(resolve, stdout)
     })
   })
+}
+
+/**
+ * Timestamps of the messages carrying one keyword, as `path:time` pairs.
+ * ripgrep prints only the captured timestamp, never the message text.
+ */
+async function keywordTimes(paths, keyword, signal) {
+  const textBody = `.*"type":"text","text":"(?:[^"\\\\]|\\\\.)*${escapeRegex(keyword)}`
+  // A human user message must also carry its source marker; an assistant reply
+  // carries `role`. Both arms capture their own timestamp, so `$1$2` prints one
+  // time per matching line whatever arm matched.
+  const arm = (kind, tail) => `^\\{"type":"${kind}","seq":[0-9]+,"time":([0-9]+),${textBody}${tail}`
+  const pattern = `(?:${arm('user/message', '.*"source":\\{"kind":"user"')})|(?:${arm('assistant/message', '')})`
+  const stdout = await rgStdout(
+    ['--no-config', '-z', '--no-messages', '-H', '-o', '-r', '$1$2', '-i', '-e', pattern, ...paths],
+    signal,
+  )
+  const times = new Map()
+  for (const line of stdout.split('\n')) {
+    if (line === '') continue
+    const split = line.lastIndexOf(':')
+    if (split <= 0) continue
+    const time = Number.parseInt(line.slice(split + 1), 10)
+    if (!Number.isFinite(time)) continue
+    const path = line.slice(0, split)
+    const list = times.get(path)
+    if (list === undefined) times.set(path, [time])
+    else list.push(time)
+  }
+  return times
+}
+
+/**
+ * Refine candidate Sessions by keywords split across their human user messages
+ * and assistant replies: a Session qualifies when every keyword appears
+ * somewhere in it, in any message.
+ *
+ * One pass per keyword over the files the previous pass matched, each printing
+ * only `path:time`, so the cost follows the matches instead of the corpus and
+ * no message text ever leaves ripgrep.
+ * @returns Map from Session id to its keyword times and the union of them.
+ */
+export async function runRefine(paths, idsByPath, keywords, signal) {
+  let candidates = paths
+  const perKeyword = new Map()
+  for (let index = 0; index < keywords.length; index += 1) {
+    const found = await keywordTimes(candidates, keywords[index], signal)
+    if (found.size === 0) return new Map()
+    candidates = [...found.keys()]
+    for (const [path, times] of found) {
+      const lists = perKeyword.get(path)
+      if (lists === undefined) perKeyword.set(path, [times])
+      else lists.push(times)
+    }
+  }
+  const matched = new Map()
+  for (const path of candidates) {
+    const sessionId = idsByPath.get(path)
+    const lists = perKeyword.get(path)
+    if (sessionId === undefined || lists === undefined) continue
+    const times = lists.flat().sort((a, b) => a - b)
+    matched.set(sessionId, { times, perKeyword: lists.map(list => list.sort((a, b) => a - b)) })
+  }
+  return matched
 }
 
 /** Keep the fifty most recent rows, newest first. */
@@ -769,7 +746,11 @@ export function apply(ctx) {
         return
       }
       res.off('close', onClose)
-      const results = [...matched].map(([id, value]) => ({ id, times: value.times, counts: value.counts }))
+      const results = [...matched].map(([id, value]) => ({
+        id,
+        times: value.times,
+        perKeyword: value.perKeyword,
+      }))
       sendJson(res, 200, { results, elapsedMs: Date.now() - started })
     },
   }), `livegrep: POST ${REFINE_PATH}`)
