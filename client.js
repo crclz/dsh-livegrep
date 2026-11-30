@@ -489,8 +489,8 @@ window.__ModuleLoader__.load({
 .dsh-livegrep-title-list { flex: 1 1 auto; min-width: 0; overflow: auto; margin: 0; padding: 2px 0; list-style: none; }
 .dsh-livegrep-title-row { display: flex; flex-direction: column; justify-content: center; gap: 1px; width: 100%; padding: 5px 14px; border: 0; background: transparent; color: var(--dsw-alias-label-primary); font: inherit; text-align: left; cursor: pointer; }
 .dsh-livegrep-activity { position: relative; display: block; width: 100%; height: 6px; margin-top: 4px; border-radius: 2px; background: var(--dsw-alias-bg-layer-2); box-shadow: inset 0 0 0 1px var(--dsw-alias-border-l2); overflow: hidden; }
-.dsh-livegrep-activity::after { content: ''; position: absolute; top: 0; bottom: 0; left: 50%; width: 1px; background: var(--dsw-alias-label-secondary); }
-.dsh-livegrep-activity-bar { position: absolute; top: 0; bottom: 0; min-width: 5px; background: var(--dsw-alias-state-success-primary); }
+.dsh-livegrep-activity-tick { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--dsw-alias-label-secondary); }
+.dsh-livegrep-activity-bar { position: absolute; top: 0; bottom: 0; min-width: 5px; background: var(--dsw-alias-state-success-primary); box-shadow: inset 0 -1px 0 rgba(0, 0, 0, 0.18); }
 .dsh-livegrep-title-main { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; line-height: 20px; }
 .dsh-livegrep-title-meta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 16px; }
 .dsh-livegrep-title-row:hover, .dsh-livegrep-title-row:focus-visible, .dsh-livegrep-title-row-active { background: var(--dsw-alias-bg-layer-2); outline: none; }
@@ -567,8 +567,8 @@ window.__ModuleLoader__.load({
     const ACTIVITY_GAP_MS = 30 * 60 * 1000
     /** A lone message still gets this much width so it stays visible. */
     const ACTIVITY_MIN_SPAN_MS = 60 * 1000
-    /** The rail's first half shows this recent window; the second half shows the rest. */
-    const ACTIVITY_NEAR_MS = 24 * 60 * 60 * 1000
+    /** Three equal rail thirds: up to 24 hours, up to 3 days, up to 7 days. */
+    const ACTIVITY_ZONES = [24 * 60 * 60 * 1000, 3 * 24 * 60 * 60 * 1000, 7 * 24 * 60 * 60 * 1000]
 
     function TitleSearchDialog({ t, useSessions, useWorkspaces, onOpenSession }) {
       const isOpen = useOpen(titleStore);
@@ -680,13 +680,18 @@ window.__ModuleLoader__.load({
 
       /**
        * Rail position of one age, from its left (now) edge to its right (seven
-       * days ago) edge: the near window gets the first half, the rest the second.
+       * days ago) edge: each zone (24h, 3d, 7d) owns an equal third.
        */
+      const share = 1 / ACTIVITY_ZONES.length;
       const ageFraction = (age) => {
         const clamped = Math.max(0, Math.min(age, ACTIVITY_WINDOW_MS));
-        if (clamped <= ACTIVITY_NEAR_MS) return (clamped / ACTIVITY_NEAR_MS) * 0.5;
-        const far = ACTIVITY_WINDOW_MS - ACTIVITY_NEAR_MS;
-        return 0.5 + ((clamped - ACTIVITY_NEAR_MS) / far) * 0.5;
+        let lower = 0;
+        for (let index = 0; index < ACTIVITY_ZONES.length; index += 1) {
+          const upper = ACTIVITY_ZONES[index];
+          if (clamped <= upper) return index * share + ((clamped - lower) / (upper - lower)) * share;
+          lower = upper;
+        }
+        return 1;
       };
 
       /** Merge message times into stripes projected on the seven-day rail. */
@@ -743,6 +748,11 @@ window.__ModuleLoader__.load({
               key: segmentIndex,
               className: 'dsh-livegrep-activity-bar',
               style: { left: `${segment.left}%`, width: `${segment.width}%` },
+            })),
+            [1, 2].map(step => h('span', {
+              key: `tick-${step}`,
+              className: 'dsh-livegrep-activity-tick',
+              style: { left: `${(step / 3) * 100}%` },
             })))))));
 
       return h(React.Fragment, null,
