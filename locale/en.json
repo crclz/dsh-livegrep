@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Livegrep",
-    "description": "Adds a search action above Settings at the sidebar foot, a magnifier icon when the sidebar is collapsed. It opens a modal that fuzzy-matches Workspace titles and Session titles like fzf; text after the first colon refines the results by message keywords, drawing each keyword's matches on a seven-day activity rail in its own colour. Matched messages are counted per keyword, clicking a row opens that Session, and the shortcut is unbound by default."
+    "description": "Fuzzy session search by title. Keywords after a colon filter the sessions by message content; hits are coloured per keyword on a seven-day activity rail."
   }
 }

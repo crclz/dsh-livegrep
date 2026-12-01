@@ -17,9 +17,9 @@ window.__ModuleLoader__.load({
     const NS = 'dsh-livegrep';
 
     const en = {
-      'action.label': 'Search session titles',
-      'dialog.title': 'Search session titles',
-      'dialog.placeholder': 'Titles: content keywords',
+      'action.label': 'Livegrep sessions',
+      'dialog.title': 'Livegrep sessions',
+      'dialog.placeholder': 'title:keyword1 keyword2 ...',
       'dialog.empty': 'No session matches',
       'time.now': 'now',
       'time.minutes': '{n}min',
@@ -27,13 +27,13 @@ window.__ModuleLoader__.load({
       'time.days': '{n}d',
       'time.months': '{n}mo',
       'time.years': '{n}y',
-      'shortcut.title': 'Livegrep - title search',
+      'shortcut.title': 'Livegrep sessions',
     };
 
     const zh = {
-      'action.label': '搜索会话标题',
-      'dialog.title': '搜索会话标题',
-      'dialog.placeholder': '标题:内容关键词',
+      'action.label': 'livegrep 会话',
+      'dialog.title': 'livegrep 会话',
+      'dialog.placeholder': 'title:keyword1 keyword2 ...',
       'dialog.empty': '没有匹配的会话',
       'time.now': '刚刚',
       'time.minutes': '{n}分钟',
@@ -41,7 +41,7 @@ window.__ModuleLoader__.load({
       'time.days': '{n}天',
       'time.months': '{n}个月',
       'time.years': '{n}年',
-      'shortcut.title': 'livegrep - 搜索标题',
+      'shortcut.title': 'livegrep 会话',
     };
 
     /** One open/closed store per modal; both seats are root-scoped slots. */
