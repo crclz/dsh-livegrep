@@ -435,8 +435,10 @@ window.__ModuleLoader__.load({
 .dsh-livegrep-title-row { display: flex; flex-direction: column; justify-content: center; gap: 1px; width: 100%; padding: 5px 14px; border: 0; background: transparent; color: var(--dsw-alias-label-primary); font: inherit; text-align: left; cursor: pointer; }
 .dsh-livegrep-title-row:hover, .dsh-livegrep-title-row:focus-visible, .dsh-livegrep-title-row-active { background: var(--dsw-alias-bg-layer-2); outline: none; }
 .dsh-livegrep-title-line { display: flex; align-items: baseline; gap: 10px; width: 100%; min-width: 0; }
-.dsh-livegrep-title-main { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; line-height: 20px; }
+.dsh-livegrep-title-main { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; line-height: 20px; }
 .dsh-livegrep-title-meta { flex: 0 1 auto; min-width: 0; max-width: 50%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 16px; }
+.dsh-livegrep-title-gap { flex: 1 1 auto; min-width: 0; }
+.dsh-livegrep-title-time { flex: none; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 16px; }
 .dsh-livegrep-activity-stack { display: flex; flex-direction: column; gap: 2px; width: 100%; margin-top: 4px; }
 .dsh-livegrep-activity { display: flex; align-items: center; gap: 4px; width: 100%; }
 .dsh-livegrep-activity-zone { flex: 1 1 0; min-width: 0; }
@@ -519,6 +521,9 @@ window.__ModuleLoader__.load({
     const ACTIVITY_MIN_SPAN_MS = 60 * 1000
     /** One accent per keyword, reused cyclically after the fifth. */
     const REFINE_COLORS = ['#e5534b', '#e8890c', '#c9a227', '#3b82f6', '#8b5cf6']
+    /** Feature toggle: the green activity heat-bar (and its fetch). */
+    const ACTIVITY_RAIL_ENABLED = false
+
     /** Activity green, kept as a literal var so the rail row can share one style prop. */
     const ACTIVITY_GREEN = 'var(--dsw-alias-state-success-primary)'
 
@@ -561,7 +566,7 @@ window.__ModuleLoader__.load({
       useModalChrome(titleStore, isOpen);
 
       React.useEffect(() => {
-        if (!isOpen) return undefined;
+        if (!ACTIVITY_RAIL_ENABLED || !isOpen) return undefined;
         setActivity(new Map());
         const snapshot = latest.current;
         const cutoff = Date.now() - ACTIVITY_WINDOW_MS;
@@ -777,6 +782,7 @@ window.__ModuleLoader__.load({
         ? h('div', { className: 'dsh-livegrep-note' }, t('dialog.empty'))
         : h('ul', { className: 'dsh-livegrep-title-list', ref: listRef }, visibleRows.map((row, index) => {
           const marks = refineActive && refine.phase === 'done' ? refineMarks(row.id) : null;
+          const showTime = now - row.time > ACTIVITY_WINDOW_MS;
           const value = marks === null ? undefined : refine.byId.get(row.id);
           const totals = value === undefined
             ? null
@@ -786,10 +792,13 @@ window.__ModuleLoader__.load({
             value.perKeyword.forEach((times, keywordIndex) => {
               if (times.length === 0) return;
               const projection = projectZones(times);
+              // Without the green rail, the first keyword row carries the labels.
+              const showLabels = !ACTIVITY_RAIL_ENABLED && keywordRows.length === 0;
               keywordRows.push(h(React.Fragment, { key: `kw-${keywordIndex}` },
-                railRow(projection.zones, projection.older, keywordColor(keywordIndex), false)));
+                railRow(projection.zones, projection.older, keywordColor(keywordIndex), showLabels)));
             });
           }
+          const railCount = (ACTIVITY_RAIL_ENABLED ? 1 : 0) + keywordRows.length;
           return h('li', { key: row.id },
           h('button', {
             type: 'button',
@@ -806,15 +815,21 @@ window.__ModuleLoader__.load({
               row.fallbackTitle
                 ? row.display
                 : highlighted(row.titleChars, row.titleHits)),
-            h('span', { className: 'dsh-livegrep-title-meta' },
-              timeLabel(row.time, now, t),
-              row.workspaceChars.length === 0 ? null : ' ',
-              row.workspaceChars.length === 0 ? null : highlighted(row.workspaceChars, row.workspaceHits),
-              totals === null ? null : ' ',
-              totals)),
-          h('span', { className: 'dsh-livegrep-activity-stack' },
-            railRow(activityZones(row.id), false, ACTIVITY_GREEN, true),
-            keywordRows)));
+            row.workspaceChars.length === 0 && totals === null
+              ? null
+              : h('span', { className: 'dsh-livegrep-title-meta' },
+                row.workspaceChars.length === 0 ? null : highlighted(row.workspaceChars, row.workspaceHits),
+                totals === null ? null : (row.workspaceChars.length === 0 ? null : ' '),
+                totals),
+            h('span', { className: 'dsh-livegrep-title-gap' }),
+            showTime ? h('span', { className: 'dsh-livegrep-title-time' }, timeLabel(row.time, now, t)) : null),
+          railCount === 0
+            ? null
+            : h('span', { className: 'dsh-livegrep-activity-stack' },
+              ACTIVITY_RAIL_ENABLED
+                ? railRow(activityZones(row.id), false, ACTIVITY_GREEN, keywordRows.length === 0)
+                : null,
+              keywordRows)));
         }));
 
       return h(React.Fragment, null,
