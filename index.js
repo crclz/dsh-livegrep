@@ -24,7 +24,7 @@ export const ACTIVITY_PATH = '/livegrep/activity'
 /** Exact path the Client posts refine requests to. */
 export const REFINE_PATH = '/livegrep/refine'
 /** Activity rail covers this window, ending at the request time. */
-const ACTIVITY_WINDOW_MS = 7 * 24 * 60 * 60 * 1000
+const ACTIVITY_WINDOW_MS = 14 * 24 * 60 * 60 * 1000
 
 /** Request bodies carry a query and a bounded id list; anything larger is hostile. */
 const MAX_BODY_BYTES = 256 * 1024

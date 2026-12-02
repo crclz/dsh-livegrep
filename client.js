@@ -515,7 +515,7 @@ window.__ModuleLoader__.load({
     // ---------------------------------------------------------------------
 
     /** Activity rail spans this window, ending now. */
-    const ACTIVITY_WINDOW_MS = 7 * 24 * 60 * 60 * 1000
+    const ACTIVITY_WINDOW_MS = 14 * 24 * 60 * 60 * 1000
     /** Messages closer than this merge into one stripe. */
     const ACTIVITY_GAP_MS = 30 * 60 * 1000
     /** A lone message still gets this much width so it stays visible. */
@@ -529,21 +529,18 @@ window.__ModuleLoader__.load({
     ]
     const AGE_STRIP_OLDER = 'transparent'
 
-    /** Feature toggle: the green activity heat-bar (and its fetch). */
-    const ACTIVITY_RAIL_ENABLED = false
-
     /** Activity green, kept as a literal var so the rail row can share one style prop. */
     const ACTIVITY_GREEN = 'var(--dsw-alias-state-success-primary)'
 
     /** Boundary labels drawn after each bar, in the order the zones end. */
-    const ACTIVITY_ZONE_LABELS = ['8h', '1d', '3d', '7d']
+    const ACTIVITY_ZONE_LABELS = ['12h', '1.5d', '7d', '14d']
 
-    /** Four equal rail quarters: up to 8h, 24h, 3 days, and 7 days. */
+    /** Four equal rail quarters: up to 12h, 1.5 days, 7 days, and 14 days. */
     const ACTIVITY_ZONES = [
-      8 * 60 * 60 * 1000,
-      24 * 60 * 60 * 1000,
-      3 * 24 * 60 * 60 * 1000,
+      12 * 60 * 60 * 1000,
+      1.5 * 24 * 60 * 60 * 1000,
       7 * 24 * 60 * 60 * 1000,
+      14 * 24 * 60 * 60 * 1000,
     ]
 
     function TitleSearchDialog({ t, useSessions, useWorkspaces, onOpenSession }) {
@@ -552,6 +549,8 @@ window.__ModuleLoader__.load({
       const workspaces = useWorkspaces(state => state.items);
       const archivedSessionIds = useWorkspaces(state => state.archivedSessionIds);
       const [query, setQuery] = React.useState('');
+      // The activity rail exists only once a colon opens the refine half.
+      const railEnabled = query.includes(':');
       const [selected, setSelected] = React.useState(0);
       const [activity, setActivity] = React.useState(() => new Map());
       const [refine, setRefine] = React.useState({ phase: 'idle', byId: new Map() });
@@ -574,7 +573,7 @@ window.__ModuleLoader__.load({
       useModalChrome(titleStore, isOpen);
 
       React.useEffect(() => {
-        if (!ACTIVITY_RAIL_ENABLED || !isOpen) return undefined;
+        if (!railEnabled || !isOpen) return undefined;
         setActivity(new Map());
         const snapshot = latest.current;
         const cutoff = Date.now() - ACTIVITY_WINDOW_MS;
@@ -601,7 +600,7 @@ window.__ModuleLoader__.load({
           })
           .catch(() => {});
         return () => { controller.abort(); };
-      }, [isOpen]);
+      }, [isOpen, railEnabled]);
 
       const labels = workspaceLabels(workspaces);
       // Only the first colon splits: the left half stays the fzf title query,
@@ -801,23 +800,18 @@ window.__ModuleLoader__.load({
             value.perKeyword.forEach((times, keywordIndex) => {
               if (times.length === 0) return;
               const projection = projectZones(times);
-              // Without the green rail, the first keyword row carries the labels.
-              const showLabels = !ACTIVITY_RAIL_ENABLED && keywordRows.length === 0;
               keywordRows.push(h(React.Fragment, { key: `kw-${keywordIndex}` },
-                railRow(projection.zones, projection.older, keywordColor(keywordIndex), showLabels)));
+                railRow(projection.zones, projection.older, keywordColor(keywordIndex), false)));
             });
           }
-          const railCount = (ACTIVITY_RAIL_ENABLED ? 1 : 0) + keywordRows.length;
+          const railCount = (railEnabled ? 1 : 0) + keywordRows.length;
           return h('li', { key: row.id },
           h('button', {
             type: 'button',
             className: index === active
               ? 'dsh-livegrep-title-row dsh-livegrep-title-row-active'
               : 'dsh-livegrep-title-row',
-            onClick: () => {
-              if (index === active) open(row.id);
-              else setSelected(index);
-            },
+            onClick: () => { open(row.id); },
           },
           h('span', { className: 'dsh-livegrep-age-strip', style: { background: stripColor } }),
           h('span', { className: 'dsh-livegrep-title-line' },
@@ -836,9 +830,7 @@ window.__ModuleLoader__.load({
           railCount === 0
             ? null
             : h('span', { className: 'dsh-livegrep-activity-stack' },
-              ACTIVITY_RAIL_ENABLED
-                ? railRow(activityZones(row.id), false, ACTIVITY_GREEN, keywordRows.length === 0)
-                : null,
+              railEnabled ? railRow(activityZones(row.id), false, ACTIVITY_GREEN, true) : null,
               keywordRows)));
         }));
 
