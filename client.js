@@ -432,8 +432,9 @@ window.__ModuleLoader__.load({
 .dsh-livegrep-panel-wide { width: min(550px, 92vw); height: calc(50vh - 12px); max-height: none; }
 .dsh-livegrep-rail { justify-content: center; width: 100%; margin: 8px 0 0; padding: 0; }
 .dsh-livegrep-title-list { flex: 1 1 auto; min-width: 0; overflow: auto; margin: 0; padding: 2px 0; list-style: none; }
-.dsh-livegrep-title-row { display: flex; flex-direction: column; justify-content: center; gap: 1px; width: 100%; padding: 5px 14px; border: 0; background: transparent; color: var(--dsw-alias-label-primary); font: inherit; text-align: left; cursor: pointer; }
+.dsh-livegrep-title-row { position: relative; display: flex; flex-direction: column; justify-content: center; gap: 1px; width: 100%; padding: 5px 14px; border: 0; background: transparent; color: var(--dsw-alias-label-primary); font: inherit; text-align: left; cursor: pointer; }
 .dsh-livegrep-title-row:hover, .dsh-livegrep-title-row:focus-visible, .dsh-livegrep-title-row-active { background: var(--dsw-alias-bg-layer-2); outline: none; }
+.dsh-livegrep-age-strip { position: absolute; left: 0; top: 6px; bottom: 6px; width: 3px; border-radius: 2px; }
 .dsh-livegrep-title-line { display: flex; align-items: baseline; gap: 10px; width: 100%; min-width: 0; }
 .dsh-livegrep-title-main { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; line-height: 20px; }
 .dsh-livegrep-title-meta { flex: 0 1 auto; min-width: 0; max-width: 50%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 16px; }
@@ -521,6 +522,13 @@ window.__ModuleLoader__.load({
     const ACTIVITY_MIN_SPAN_MS = 60 * 1000
     /** One accent per keyword, reused cyclically after the fifth. */
     const REFINE_COLORS = ['#e5534b', '#e8890c', '#c9a227', '#3b82f6', '#8b5cf6']
+    /** Left edge marker: how recently the Session changed. */
+    const AGE_STRIP = [
+      { within: 12 * 3600000, color: '#e5534b' },
+      { within: 1.5 * 86400000, color: '#3b82f6' },
+    ]
+    const AGE_STRIP_OLDER = 'transparent'
+
     /** Feature toggle: the green activity heat-bar (and its fetch). */
     const ACTIVITY_RAIL_ENABLED = false
 
@@ -782,7 +790,8 @@ window.__ModuleLoader__.load({
         ? h('div', { className: 'dsh-livegrep-note' }, t('dialog.empty'))
         : h('ul', { className: 'dsh-livegrep-title-list', ref: listRef }, visibleRows.map((row, index) => {
           const marks = refineActive && refine.phase === 'done' ? refineMarks(row.id) : null;
-          const showTime = now - row.time > ACTIVITY_WINDOW_MS;
+          const age = Math.max(0, now - row.time);
+          const stripColor = AGE_STRIP.find(step => age <= step.within)?.color ?? AGE_STRIP_OLDER;
           const value = marks === null ? undefined : refine.byId.get(row.id);
           const totals = value === undefined
             ? null
@@ -810,6 +819,7 @@ window.__ModuleLoader__.load({
               else setSelected(index);
             },
           },
+          h('span', { className: 'dsh-livegrep-age-strip', style: { background: stripColor } }),
           h('span', { className: 'dsh-livegrep-title-line' },
             h('span', { className: 'dsh-livegrep-title-main' },
               row.fallbackTitle
@@ -822,7 +832,7 @@ window.__ModuleLoader__.load({
                 totals === null ? null : (row.workspaceChars.length === 0 ? null : ' '),
                 totals),
             h('span', { className: 'dsh-livegrep-title-gap' }),
-            showTime ? h('span', { className: 'dsh-livegrep-title-time' }, timeLabel(row.time, now, t)) : null),
+            h('span', { className: 'dsh-livegrep-title-time' }, timeLabel(row.time, now, t))),
           railCount === 0
             ? null
             : h('span', { className: 'dsh-livegrep-activity-stack' },
