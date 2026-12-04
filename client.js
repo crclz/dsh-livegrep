@@ -7,7 +7,7 @@
  *   executed by the Host half over the ids this half names.
  */
 window.__ModuleLoader__.load({
-  id: '@local/dsh-livegrep',
+  id: 'dsh-livegrep',
   factory(require) {
     const React = require('react');
     const h = React.createElement;

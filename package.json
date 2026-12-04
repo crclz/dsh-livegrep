@@ -1,7 +1,8 @@
 {
-  "name": "@local/dsh-livegrep",
+  "name": "dsh-livegrep",
   "version": "1.0.0",
-  "private": true,
+  "description": "Fuzzy session search for DeepSeek Harness: fzf-style title matching, plus message-keyword refine marked by colour.",
+  "license": "MIT",
   "type": "module",
   "exports": {
     ".": "./index.js",
@@ -10,6 +11,22 @@
     "./icon": "./icon.svg"
   },
   "files": ["index.js", "client.js", "cordis.patch.yml", "locale/*.json", "icon.svg"],
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "dsh-bundle",
+    "deepseek-harness",
+    "search",
+    "grep",
+    "fuzzy"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/crclz/dsh-livegrep.git"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
   "dsh": {
     "bundle": { "patch": "./cordis.patch.yml" },
     "client": {
