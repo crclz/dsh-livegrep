@@ -17,7 +17,7 @@ import { spawn } from 'node:child_process'
 /** Cordis function-plugin name. */
 export const name = 'dsh-livegrep'
 /** Route carrier, trust fence, and the Session store that reports log locations. */
-export const inject = ['webServer', 'connection', 'sessionPersistence']
+export const inject = ['webServer', 'sessionPersistence']
 
 /** Exact path the Client posts activity requests to. */
 export const ACTIVITY_PATH = '/livegrep/activity'
@@ -280,21 +280,11 @@ async function resolvePaths(sessionPersistence, ids) {
  * @param ctx - Host plugin context.
  */
 export function apply(ctx) {
-  const connection = Reflect.get(ctx, 'connection')
-
-  /** Answer an untrusted or unauthenticated request; true when it was rejected. */
-  const rejected = (req, res) => {
-    const rejection = connection.requestRejection(req)
-    if (rejection === undefined) return false
-    sendJson(res, rejection, { code: 'rejected', message: 'request was not admitted' })
-    return true
-  }
-
   ctx.effect(() => ctx.webServer.register({
     kind: 'exact',
     path: ACTIVITY_PATH,
+    auth: 'required',
     handler: async (req, res) => {
-      if (rejected(req, res)) return
       if (req.method !== 'POST') {
         res.statusCode = 405
         res.setHeader('allow', 'POST')
@@ -363,8 +353,8 @@ export function apply(ctx) {
   ctx.effect(() => ctx.webServer.register({
     kind: 'exact',
     path: REFINE_PATH,
+    auth: 'required',
     handler: async (req, res) => {
-      if (rejected(req, res)) return
       if (req.method !== 'POST') {
         res.statusCode = 405
         res.setHeader('allow', 'POST')
